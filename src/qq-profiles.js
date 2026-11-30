@@ -43,8 +43,8 @@ const PROFILES = [
   {
     key: "modern",
     range: ">=3.2.27",
-    verifiedUpTo: "3.2.31",
-    label: "3.2.27-3.2.31",
+    verifiedUpTo: "3.2.36",
+    label: "3.2.27-3.2.36",
     session: { mode: "startup-session", wrapperName: "nt_1" },
     loginListFields: ["LocalLoginInfoList", "localLoginInfoList", "loginInfoList"],
     uinFields: ["uin", "Uin", "uinString"],

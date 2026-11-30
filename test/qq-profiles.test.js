@@ -46,8 +46,14 @@ test("3.2.27 精确命中 modern，行为等价（startup-session）", () => {
   assert.strictEqual(p.appid.regex, "QQAppId/(\\d+)");
 });
 
-test("3.2.31 精确命中 modern（verifiedUpTo=3.2.31），无探测", () => {
+test("3.2.31 精确命中 modern，无探测", () => {
   const p = resolveProfile("3.2.31_51102", fakeWrapper(), { logger: quietLogger });
+  assert.strictEqual(p.resolvedBy, "exact");
+  assert.strictEqual(p.session.mode, "startup-session");
+});
+
+test("3.2.36 精确命中 modern（verifiedUpTo=3.2.36），无探测", () => {
+  const p = resolveProfile("3.2.36-55123", fakeWrapper(), { logger: quietLogger });
   assert.strictEqual(p.resolvedBy, "exact");
   assert.strictEqual(p.session.mode, "startup-session");
 });

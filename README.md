@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-≥18-green.svg)](https://nodejs.org/)
-[![QQ Version](https://img.shields.io/badge/QQ-3.2.31-blue.svg)](https://im.qq.com/linuxqq/index.shtml)
+[![QQ Version](https://img.shields.io/badge/QQ-3.2.36-blue.svg)](https://im.qq.com/linuxqq/index.shtml)
 [![OneBot v11](https://img.shields.io/badge/OneBot-v11-black.svg)](https://github.com/botuniverse/onebot-11)
 [![Milky](https://img.shields.io/badge/Milky-v1-purple.svg)](#milky-协议支持)
 [![Dependencies](https://img.shields.io/badge/依赖-1_(ws)-brightgreen.svg)](#项目特点)
@@ -165,7 +165,7 @@ environment:
 
 | 版本 | 平台 | 状态 |
 |------|------|------|
-| QQ 3.2.31 (Linux amd64) | Docker / Linux | 已验证 |
+| QQ 3.2.36 (Linux amd64 / arm64) | Docker / Linux | 已验证 |
 
 > Waylay 启动时识别 QQ 版本并加载匹配的适配 profile（`src/qq-profiles.js`）：`≥3.2.27`
 > 已内置支持，更新的版本会自动探测适配。底层加载 NTQQ 的 `wrapper.node`，理论上支持所有

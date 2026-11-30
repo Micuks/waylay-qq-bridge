@@ -2,6 +2,13 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.4] - 2026-11-30
+
+### 变更
+
+- 出厂 pin 的 QQ 版本升级至 `3.2.36-55123`（原 `3.2.31-51102` 下载地址已 404），同步更新
+  `Dockerfile`、`install.sh` 与 `src/qq-profiles.js`（`verifiedUpTo: "3.2.36"`）。
+
 ## [0.4.3] - 2026-07-15
 
 ### 修复

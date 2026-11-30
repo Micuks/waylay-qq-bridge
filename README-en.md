@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-≥18-green.svg)](https://nodejs.org/)
-[![QQ Version](https://img.shields.io/badge/QQ-3.2.31-blue.svg)](https://im.qq.com/linuxqq/index.shtml)
+[![QQ Version](https://img.shields.io/badge/QQ-3.2.36-blue.svg)](https://im.qq.com/linuxqq/index.shtml)
 [![OneBot v11](https://img.shields.io/badge/OneBot-v11-black.svg)](https://github.com/botuniverse/onebot-11)
 [![Milky](https://img.shields.io/badge/Milky-v1-purple.svg)](#milky-protocol)
 [![Dependencies](https://img.shields.io/badge/deps-1_(ws)-brightgreen.svg)](#highlights)
@@ -161,7 +161,7 @@ environment:
 
 | Version | Platform | Status |
 |---------|----------|--------|
-| QQ 3.2.31 (Linux amd64) | Docker / Linux | Verified |
+| QQ 3.2.36 (Linux amd64 / arm64) | Docker / Linux | Verified |
 
 > Waylay detects the installed QQ version on startup and loads a matching adaptation profile
 > (`src/qq-profiles.js`): `>=3.2.27` is built in, and newer versions are auto-probed. It loads

@@ -6,7 +6,7 @@ set -e
 
 WAYLAY_DIR="${WAYLAY_DIR:-/opt/waylay}"
 NODE_MAJOR=24
-QQ_VERSION="${QQ_VERSION:-3.2.31-51102}"
+QQ_VERSION="${QQ_VERSION:-3.2.36-55123}"
 
 echo "=============================="
 echo "  Waylay Installer"
@@ -26,10 +26,11 @@ case "$UNAME_ARCH" in
     exit 1
     ;;
 esac
-# QQ NT Linux package. 3.2.31 ships on qqdl.gtimg.cn under a per-release,
+# QQ NT Linux package. 3.2.36 ships on qqdl.gtimg.cn under a per-release,
 # hash-prefixed beta path (see AUR `linuxqq`); the old dldir1v6 `/Linux/*_01.deb`
-# scheme 404s for it. Override QQ_PKG_PREFIX/QQ_VERSION — or QQ_DEB_URL directly.
-QQ_PKG_PREFIX="${QQ_PKG_PREFIX:-https://qqdl.gtimg.cn/qqfile/QQNT/9.9.32/beta/c390e792}"
+# scheme 404s and `QQNTV2/.../release/` enforces UrlSign (403). Override
+# QQ_PKG_PREFIX/QQ_VERSION — or QQ_DEB_URL directly.
+QQ_PKG_PREFIX="${QQ_PKG_PREFIX:-https://qqdl.gtimg.cn/qqfile/QQNT/9.9.38/beta/c5991759}"
 QQ_DEB_URL="${QQ_DEB_URL:-${QQ_PKG_PREFIX}/linuxqq_${QQ_VERSION}_${DEB_ARCH}.deb}"
 # Fallback: legacy dldir1v6 date-scheme (underscore build form); override as needed.
 QQ_DEB_URL_FALLBACK="${QQ_DEB_URL_FALLBACK:-https://dldir1v6.qq.com/qqfile/qq/QQNT/Linux/QQ_${QQ_VERSION//-/_}_${DEB_ARCH}_01.deb}"

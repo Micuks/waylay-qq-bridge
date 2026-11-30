@@ -3,11 +3,12 @@ FROM node:24-trixie-slim
 
 ARG TARGETARCH
 ARG USER_NAME=node
-# QQ NT Linux package. 3.2.31 ships on qqdl.gtimg.cn under a per-release,
+# QQ NT Linux package. 3.2.36 ships on qqdl.gtimg.cn under a per-release,
 # hash-prefixed beta path (see AUR `linuxqq`); the old dldir1v6 `/Linux/*_01.deb`
-# scheme 404s for it. Override QQ_PKG_PREFIX + QQ_VERSION together to move versions.
-ARG QQ_VERSION=3.2.31-51102
-ARG QQ_PKG_PREFIX=https://qqdl.gtimg.cn/qqfile/QQNT/9.9.32/beta/c390e792
+# scheme 404s and `QQNTV2/.../release/` enforces UrlSign (403). Override
+# QQ_PKG_PREFIX + QQ_VERSION together to move versions.
+ARG QQ_VERSION=3.2.36-55123
+ARG QQ_PKG_PREFIX=https://qqdl.gtimg.cn/qqfile/QQNT/9.9.38/beta/c5991759
 ARG APP_UID=1000
 ARG APP_GID=1000
 
