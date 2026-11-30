@@ -3,9 +3,13 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { execSync, exec } = require("child_process");
+const http = require("http");
+const https = require("https");
+const { pipeline } = require("stream/promises");
+const { exec } = require("child_process");
 const { promisify } = require("util");
 const execAsync = promisify(exec);
+const { VERSION } = require("../version");
 
 /**
  * NTQQ element <-> OneBot v11 message segment converter.
@@ -74,6 +78,61 @@ function getImageFilePath(key) {
   return null;
 }
 
+/** Total download timeout (ms), matching the previous curl exec timeout. */
+const DOWNLOAD_TIMEOUT_MS = 60000;
+
+/**
+ * Download an HTTP(S) URL to dest, following up to 5 redirects.
+ * `deadline` bounds the whole transfer (including redirects), like killing the curl process.
+ */
+function downloadFile(url, dest, redirects = 0, deadline = Date.now() + DOWNLOAD_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return reject(new Error("Download timed out"));
+
+    // Clear the timer once this request settles (success, failure, or redirect handoff)
+    let timer = null;
+    const done = (fn, value) => {
+      clearTimeout(timer);
+      fn(value);
+    };
+
+    const client = url.startsWith("https:") ? https : http;
+    const req = client.get(url, { headers: { "User-Agent": `Waylay/${VERSION}` } }, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+        res.resume();
+        if (redirects >= 5) return done(reject, new Error("Too many redirects"));
+        let nextUrl;
+        try {
+          nextUrl = new URL(res.headers.location, url).href;
+        } catch (err) {
+          return done(reject, err);
+        }
+        if (!nextUrl.startsWith("http://") && !nextUrl.startsWith("https://")) {
+          return done(reject, new Error("Unsupported redirect protocol"));
+        }
+        // Reuse the same deadline so the whole redirect chain shares one budget
+        return done(resolve, downloadFile(nextUrl, dest, redirects + 1, deadline));
+      }
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        res.resume();
+        return done(reject, new Error(`HTTP ${res.statusCode}`));
+      }
+      pipeline(res, fs.createWriteStream(dest)).then(
+        () => done(resolve),
+        (err) => done(reject, err)
+      );
+    });
+
+    // Total timeout: reject with a clear error first, then destroy the request (aborts response and file streams)
+    timer = setTimeout(() => {
+      reject(new Error("Download timed out"));
+      req.destroy();
+    }, remaining);
+    req.on("error", (err) => done(reject, err));
+  });
+}
+
 /**
  * Resolve a file reference to a local path with metadata.
  * Supports: base64://..., http(s)://..., file:///..., or local path.
@@ -93,12 +152,12 @@ async function resolveMediaFile(file, defaultExt) {
     return { path: filePath, size: buf.length, md5 };
   }
 
-  // HTTP(S) URL — download with curl (async to avoid blocking event loop)
+  // HTTP(S) URL — download via built-in http/https (async to avoid blocking event loop)
   if (file.startsWith("http://") || file.startsWith("https://")) {
     const urlMd5 = crypto.createHash("md5").update(file).digest("hex");
     const filePath = path.join(TEMP_DIR, `${urlMd5}.tmp`);
     try {
-      await execAsync(`curl -fsSL -o "${filePath}" "${file}"`, { timeout: 60000 });
+      await downloadFile(file, filePath);
       const buf = fs.readFileSync(filePath);
       const md5 = crypto.createHash("md5").update(buf).digest("hex");
       const ext = defaultExt || detectExtFromName(file) || detectImageExt(buf);
@@ -106,6 +165,7 @@ async function resolveMediaFile(file, defaultExt) {
       if (finalPath !== filePath) fs.renameSync(filePath, finalPath);
       return { path: finalPath, size: buf.length, md5 };
     } catch (e) {
+      try { fs.unlinkSync(filePath); } catch {}
       console.error("[message] Failed to download file:", e.message);
       return null;
     }
