@@ -92,6 +92,8 @@ function downloadFile(url, dest, redirects = 0, deadline = Date.now() + DOWNLOAD
 
     // Clear the timer once this request settles (success, failure, or redirect handoff)
     let timer = null;
+    let timedOut = false;
+    let writeStream = null;
     const done = (fn, value) => {
       clearTimeout(timer);
       fn(value);
@@ -99,6 +101,10 @@ function downloadFile(url, dest, redirects = 0, deadline = Date.now() + DOWNLOAD
 
     const client = url.startsWith("https:") ? https : http;
     const req = client.get(url, { headers: { "User-Agent": `Waylay/${VERSION}` } }, (res) => {
+      if (timedOut) {
+        res.destroy();
+        return;
+      }
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume();
         if (redirects >= 5) return done(reject, new Error("Too many redirects"));
@@ -118,18 +124,23 @@ function downloadFile(url, dest, redirects = 0, deadline = Date.now() + DOWNLOAD
         res.resume();
         return done(reject, new Error(`HTTP ${res.statusCode}`));
       }
-      pipeline(res, fs.createWriteStream(dest)).then(
+      writeStream = fs.createWriteStream(dest);
+      pipeline(res, writeStream).then(
         () => done(resolve),
-        (err) => done(reject, err)
+        (err) => done(reject, timedOut ? new Error("Download timed out") : err)
       );
     });
 
-    // Total timeout: reject with a clear error first, then destroy the request (aborts response and file streams)
+    // Total timeout: destroy active streams and wait for pipeline/error to settle so dest is closed before cleanup
     timer = setTimeout(() => {
-      reject(new Error("Download timed out"));
-      req.destroy();
+      timedOut = true;
+      const err = new Error("Download timed out");
+      req.destroy(err);
+      if (writeStream) writeStream.destroy(err);
     }, remaining);
-    req.on("error", (err) => done(reject, err));
+    req.on("error", (err) => {
+      if (!writeStream) done(reject, timedOut ? new Error("Download timed out") : err);
+    });
   });
 }
 
@@ -155,7 +166,7 @@ async function resolveMediaFile(file, defaultExt) {
   // HTTP(S) URL — download via built-in http/https (async to avoid blocking event loop)
   if (file.startsWith("http://") || file.startsWith("https://")) {
     const urlMd5 = crypto.createHash("md5").update(file).digest("hex");
-    const filePath = path.join(TEMP_DIR, `${urlMd5}.tmp`);
+    const filePath = path.join(TEMP_DIR, `${urlMd5}-${crypto.randomBytes(4).toString("hex")}.tmp`);
     try {
       await downloadFile(file, filePath);
       const buf = fs.readFileSync(filePath);
@@ -750,4 +761,4 @@ function segmentsToRawMessage(segments) {
     .join("");
 }
 
-module.exports = { ntToOneBot, oneBotToNt, segmentsToRawMessage, resolveMediaFile, resolveImageFile, setFileProxyBase, getImageFilePath, registerImageFile };
+module.exports = { ntToOneBot, oneBotToNt, segmentsToRawMessage, downloadFile, resolveMediaFile, resolveImageFile, setFileProxyBase, getImageFilePath, registerImageFile };
