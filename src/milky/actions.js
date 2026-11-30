@@ -272,10 +272,24 @@ async function sendMessage(peer, segments, bridge, eventTranslator) {
     }
   }
 
-  const result = await msgService.sendMsg("0", peer, elements, new Map());
-  const msgId = result?.msgId || result?.result?.msgId || "0";
-  const seq = eventTranslator.createSeq(msgId);
-  return { message_seq: seq };
+  const sendWaiter = typeof eventTranslator.waitForSendMsg === "function"
+    ? eventTranslator.waitForSendMsg(peer, 5000)
+    : null;
+  try {
+    const result = await msgService.sendMsg("0", peer, elements, new Map());
+    let msgId = result?.msgId || result?.result?.msgId;
+    if (!msgId || msgId === "0") {
+      const sent = sendWaiter ? await sendWaiter.promise : null;
+      msgId = sent?.msgId || "0";
+    } else if (sendWaiter) {
+      sendWaiter.cancel();
+    }
+    const seq = eventTranslator.createSeq(msgId);
+    return { message_seq: seq };
+  } catch (e) {
+    if (sendWaiter) sendWaiter.cancel();
+    throw e;
+  }
 }
 
 function registerMedia(msgService, md5, fileName, elementType) {

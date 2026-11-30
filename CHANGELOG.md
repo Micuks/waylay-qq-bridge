@@ -2,6 +2,16 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.5] - 2026-11-30
+
+### 修复
+
+- `send_group_msg` / `send_private_msg` / `send_group_forward_msg` 以及 Milky 发送消息现在通过
+  `onAddSendMsg` 捕获真实 NTQQ `msgId` 并写入消息缓存，修复了所有发出消息撞成同一个
+  `message_id` 导致 `get_msg` / `delete_msg` 撤回与引用回复失效的问题；同时在
+  `onMsgInfoListUpdate` 时同步刷新缓存的 `_ntMsgSeq`。
+- OneBot `get_version_info` 改为从 `src/version.js` 单一来源读取版本号，不再硬编码 `0.4.0`。
+
 ## [0.4.4] - 2026-11-30
 
 ### 变更

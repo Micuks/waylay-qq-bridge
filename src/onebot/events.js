@@ -32,6 +32,36 @@ class EventTranslator {
     this._pendingFileReqs = new Map();
     // Pending profile requests: uid -> [{ resolve, timer }]
     this._pendingProfileReqs = new Map();
+    // Pending outbound sendMsg waiters: "chatType:peerUid" -> [{ resolve, timer }]
+    this._pendingSendReqs = new Map();
+  }
+
+  /** Wait for the next onAddSendMsg matching peer so sendMsg gets the real NTQQ msgId */
+  waitForSendMsg(peer, timeoutMs = 5000) {
+    const key = `${peer.chatType}:${peer.peerUid}`;
+    let entry;
+    const promise = new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this._removeSendWaiter(key, entry);
+        resolve(null);
+      }, timeoutMs);
+      entry = { resolve, timer };
+      if (!this._pendingSendReqs.has(key)) this._pendingSendReqs.set(key, []);
+      this._pendingSendReqs.get(key).push(entry);
+    });
+    const cancel = () => {
+      clearTimeout(entry.timer);
+      this._removeSendWaiter(key, entry);
+    };
+    return { promise, cancel };
+  }
+
+  _removeSendWaiter(key, entry) {
+    const list = this._pendingSendReqs.get(key);
+    if (!list) return;
+    const idx = list.indexOf(entry);
+    if (idx !== -1) list.splice(idx, 1);
+    if (list.length === 0) this._pendingSendReqs.delete(key);
   }
 
   /** Record a UIN<->UID mapping from observed data */
@@ -163,6 +193,10 @@ class EventTranslator {
     if (eventName === "onRecvActiveMsg") {
       return this._onRecvMsg(data);
     }
+    if (eventName === "onAddSendMsg") {
+      this._onAddSendMsg(data);
+      return [];
+    }
     if (eventName === "onMsgInfoListUpdate") {
       return this._onMsgInfoListUpdate(data);
     }
@@ -171,6 +205,51 @@ class EventTranslator {
       return [];
     }
     return [];
+  }
+
+  _onAddSendMsg(data) {
+    const msgList = Array.isArray(data) ? data : data?.msgList || [data];
+    for (const msg of msgList) {
+      if (!msg || !msg.msgId || msg.msgId === "0") continue;
+
+      const shortId = this.createShortId(msg.msgId);
+      const segments = ntToOneBot(msg.elements, msg);
+      const rawMessage = segmentsToRawMessage(segments);
+      const isGroup = msg.chatType === 2;
+      const senderUin = Number(msg.senderUin) || this.selfId;
+
+      const cached = {
+        time: parseInt(msg.msgTime) || Math.floor(Date.now() / 1000),
+        self_id: this.selfId,
+        post_type: "message",
+        message_type: isGroup ? "group" : "private",
+        sub_type: isGroup ? "normal" : (msg.chatType === 100 ? "group" : "friend"),
+        message_id: shortId,
+        message: segments,
+        raw_message: rawMessage,
+        font: 0,
+        user_id: senderUin,
+        ...(isGroup ? { group_id: Number(msg.peerUin || msg.peerUid) || 0 } : {}),
+        sender: {
+          user_id: senderUin,
+          nickname: msg.sendNickName || this.bridge.selfInfo?.nickName || "",
+          ...(isGroup ? { card: msg.senderMemberName || msg.sendMemberName || "" } : {}),
+        },
+        _ntMsgSeq: msg.msgSeq || "0",
+        _peerUid: msg.peerUid || "",
+        _chatType: msg.chatType,
+      };
+      this.cacheMsg(shortId, cached);
+
+      const key = `${msg.chatType}:${msg.peerUid}`;
+      const waiters = this._pendingSendReqs.get(key);
+      if (waiters && waiters.length > 0) {
+        const entry = waiters.shift();
+        if (waiters.length === 0) this._pendingSendReqs.delete(key);
+        clearTimeout(entry.timer);
+        entry.resolve(msg);
+      }
+    }
   }
 
   _onRecvMsg(data) {
@@ -337,6 +416,11 @@ class EventTranslator {
 
     for (const msg of msgList) {
       if (!msg) continue;
+      if (msg.msgId && msg.msgSeq && msg.msgSeq !== "0") {
+        const sid = this._msgIdMap.get(msg.msgId);
+        const cached = sid != null ? this._msgCache.get(sid) : null;
+        if (cached) cached._ntMsgSeq = msg.msgSeq;
+      }
       // Check for recall
       if (msg.recallTime && msg.recallTime !== "0") {
         const shortId = this._msgIdMap.get(msg.msgId) || 0;

@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { oneBotToNt, resolveMediaFile } = require("./message");
 const { createListener } = require("../listener");
+const { VERSION } = require("../version");
 
 /**
  * OneBot v11 action handlers.
@@ -33,9 +34,9 @@ handlers.get_login_info = async (params, bridge) => {
 handlers.get_version_info = async () => {
   return {
     app_name: "waylay",
-    app_version: "0.4.0",
+    app_version: VERSION,
     protocol_version: "v11",
-    app_full_name: "waylay v0.4.0",
+    app_full_name: `waylay v${VERSION}`,
   };
 };
 
@@ -406,18 +407,27 @@ async function sendMessage(peer, message, bridge, eventTranslator) {
     }
   }
 
+  const sendWaiter = typeof eventTranslator.waitForSendMsg === "function"
+    ? eventTranslator.waitForSendMsg(peer, 5000)
+    : null;
   try {
     const msgService = bridge.session.getMsgService();
     const result = await msgService.sendMsg("0", peer, elements, new Map());
     console.log("[onebot-actions] sendMsg result:", JSON.stringify(result)?.substring(0, 200));
 
-    // For media messages, sendMsg returns -1 immediately — the actual upload
-    // happens asynchronously via BDH. The message is still created (onAddSendMsg fires).
-    // We return the msgId from the result regardless.
-    const msgId = result?.msgId || result?.result?.msgId || "0";
+    // NTQQ's sendMsg usually returns { result: 0, errMsg: "" } without a msgId
+    // (or -1 for async BDH media uploads); the real msgId arrives via onAddSendMsg.
+    let msgId = result?.msgId || result?.result?.msgId;
+    if (!msgId || msgId === "0") {
+      const sent = sendWaiter ? await sendWaiter.promise : null;
+      msgId = sent?.msgId || "0";
+    } else if (sendWaiter) {
+      sendWaiter.cancel();
+    }
     const shortId = eventTranslator.createShortId(msgId);
     return { message_id: shortId };
   } catch (e) {
+    if (sendWaiter) sendWaiter.cancel();
     console.error("[onebot-actions] sendMessage error:", e.message);
     throw e;
   }
@@ -432,8 +442,8 @@ handlers.delete_msg = async (params, bridge, eventTranslator) => {
   const cached = eventTranslator.getCachedMsg(shortId);
   if (cached) {
     const peer = cached.group_id
-      ? { chatType: 2, peerUid: String(cached.group_id), guildId: "" }
-      : { chatType: 1, peerUid: String(cached.user_id), guildId: "" };
+      ? { chatType: 2, peerUid: String(cached._peerUid || cached.group_id), guildId: "" }
+      : { chatType: cached._chatType || 1, peerUid: String(cached._peerUid || eventTranslator.getUidByUin(cached.user_id) || cached.user_id), guildId: "" };
     try {
       await bridge.session.getMsgService().recallMsg(peer, [msgId]);
     } catch (e) {
@@ -591,10 +601,23 @@ async function sendForwardMsg(messages, destPeer, bridge, eventTranslator) {
 
     if (msgInfos.length === 0) return { message_id: 0 };
 
-    const result = await msgService.multiForwardMsgWithComment(
-      msgInfos, selfPeer, destPeer, [], new Map()
-    );
+    const fwdWaiter = typeof eventTranslator.waitForSendMsg === "function"
+      ? eventTranslator.waitForSendMsg(destPeer, 5000)
+      : null;
+    let result;
+    try {
+      result = await msgService.multiForwardMsgWithComment(
+        msgInfos, selfPeer, destPeer, [], new Map()
+      );
+    } catch (err) {
+      if (fwdWaiter) fwdWaiter.cancel();
+      throw err;
+    }
     console.log(`[forward] multiForwardMsg: ${msgInfos.length} nodes -> peer=${destPeer.peerUid}, result=${result?.errMsg || result?.result}`);
+    const sentFwd = fwdWaiter ? await fwdWaiter.promise : null;
+    if (sentFwd?.msgId) {
+      return { message_id: eventTranslator.createShortId(sentFwd.msgId) };
+    }
     return { message_id: 0 };
 
   } catch (e) {

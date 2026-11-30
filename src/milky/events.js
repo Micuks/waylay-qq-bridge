@@ -26,6 +26,35 @@ class MilkyEventTranslator {
     this._buddyList = new Map(); // uin -> { uid, nick, remark }
     this._knownBuddyUins = new Set();
     this._buddyListInitialized = false;
+    // Pending outbound sendMsg waiters: "chatType:peerUid" -> [{ resolve, timer }]
+    this._pendingSendReqs = new Map();
+  }
+
+  waitForSendMsg(peer, timeoutMs = 5000) {
+    const key = `${peer.chatType}:${peer.peerUid}`;
+    let entry;
+    const promise = new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this._removeSendWaiter(key, entry);
+        resolve(null);
+      }, timeoutMs);
+      entry = { resolve, timer };
+      if (!this._pendingSendReqs.has(key)) this._pendingSendReqs.set(key, []);
+      this._pendingSendReqs.get(key).push(entry);
+    });
+    const cancel = () => {
+      clearTimeout(entry.timer);
+      this._removeSendWaiter(key, entry);
+    };
+    return { promise, cancel };
+  }
+
+  _removeSendWaiter(key, entry) {
+    const list = this._pendingSendReqs.get(key);
+    if (!list) return;
+    const idx = list.indexOf(entry);
+    if (idx !== -1) list.splice(idx, 1);
+    if (list.length === 0) this._pendingSendReqs.delete(key);
   }
 
   get selfId() {
@@ -129,10 +158,49 @@ class MilkyEventTranslator {
     if (eventName === "onRecvMsg" || eventName === "onRecvActiveMsg") {
       return this._onRecvMsg(data);
     }
+    if (eventName === "onAddSendMsg") {
+      this._onAddSendMsg(data);
+      return [];
+    }
     if (eventName === "onMsgInfoListUpdate") {
       return this._onMsgInfoListUpdate(data);
     }
     return [];
+  }
+
+  _onAddSendMsg(data) {
+    const msgList = Array.isArray(data) ? data : data?.msgList || [data];
+    for (const msg of msgList) {
+      if (!msg || !msg.msgId || msg.msgId === "0") continue;
+
+      const seq = this.createSeq(msg.msgId);
+      const segments = ntToMilky(msg.elements, msg);
+      const messageScene = msg.chatType === 2 ? "group" : msg.chatType === 100 ? "temp" : "friend";
+      const peerId = String(msg.peerUin || msg.peerUid || "");
+      const eventData = {
+        message_seq: seq,
+        message_scene: messageScene,
+        peer_id: peerId,
+        sender: {
+          user_id: String(msg.senderUin || this.selfId),
+          nickname: msg.sendNickName || this.bridge.selfInfo?.nickName || "",
+          card: msg.senderMemberName || msg.sendMemberName || "",
+        },
+        message: segments,
+        time: parseInt(msg.msgTime) || Math.floor(Date.now() / 1000),
+        _ntMsgSeq: msg.msgSeq || "0",
+      };
+      this.cacheMsg(seq, eventData);
+
+      const key = `${msg.chatType}:${msg.peerUid}`;
+      const waiters = this._pendingSendReqs.get(key);
+      if (waiters && waiters.length > 0) {
+        const entry = waiters.shift();
+        if (waiters.length === 0) this._pendingSendReqs.delete(key);
+        clearTimeout(entry.timer);
+        entry.resolve(msg);
+      }
+    }
   }
 
   _onRecvMsg(data) {
@@ -244,7 +312,13 @@ class MilkyEventTranslator {
     const msgList = Array.isArray(data) ? data : data?.msgList || [data];
 
     for (const msg of msgList) {
-      if (!msg || !msg.recallTime || msg.recallTime === "0") continue;
+      if (!msg) continue;
+      if (msg.msgId && msg.msgSeq && msg.msgSeq !== "0") {
+        const s = this._msgIdToSeq.get(msg.msgId);
+        const cached = s != null ? this._msgCache.get(s) : null;
+        if (cached) cached._ntMsgSeq = msg.msgSeq;
+      }
+      if (!msg.recallTime || msg.recallTime === "0") continue;
 
       const seq = this._msgIdToSeq.get(msg.msgId) || 0;
       if (msg.chatType === 2) {
