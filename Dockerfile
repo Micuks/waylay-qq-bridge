@@ -33,9 +33,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     rm -f /tmp/qq.deb
 
 ENV TZ=Asia/Shanghai \
-    LANG=zh_CN.UTF-8 \
-    LANGUAGE=zh_CN:zh \
-    LC_ALL=zh_CN.UTF-8
+    LANG=zh_CN.UTF-8
 
 # Use npmmirror for faster npm downloads in China
 # RUN npm config set registry https://registry.npmmirror.com

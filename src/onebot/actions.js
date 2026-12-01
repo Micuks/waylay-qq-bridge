@@ -41,9 +41,10 @@ handlers.get_version_info = async () => {
 };
 
 handlers.get_status = async (params, bridge) => {
+  const ready = typeof bridge.isOnline === "function" ? bridge.isOnline() : Boolean(bridge.session);
   return {
-    online: !!bridge.session,
-    good: !!bridge.session,
+    online: ready,
+    good: ready,
   };
 };
 

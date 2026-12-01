@@ -2,6 +2,19 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.7] - 2026-12-01
+
+### 修复
+
+- 安全踢线暂停状态现持久化锁存直至手动重新登录成功，同时取消已排队的 5 秒普通踢线重登定时器，修复「普通踢线后 5 秒内收到安全踢线」或「安全踢线后再收到普通踢线」绕过暂停的问题。
+- 将会话账号身份（`_sessionIdentity`）与在线可用性解耦：NTQQ 在 `status=20` 宽限期后或同步卡死后自行恢复（收到 `status=10/30/40/50/60/70`、`onNtMsgSyncEnd` 或 `onRecvMsg`）时，自动恢复账号身份与就绪态，避免永久离线或转发消息出现 `self_id: 0`。
+- OneBot `get_status` 与 `_sendHeartbeat` 改为复用 `bridge.isOnline()`，与 `/api/status` 的 `session_ready` 保持一致。
+- `onNtMsgSyncStart` 同步看门狗在收到部分 `onRecvMsg` 时顺延超时窗口而非直接撤防，仅在 `onNtMsgSyncEnd` 或会话失效时关闭。
+- `onSelfStatusChanged` 现将 `10 / 30 / 40 / 50 / 60 / 70` 均识别为已连接在线态，修复 `20 → 30`（离开）等状态切换误判离线的问题。
+- `_onSessionReady` 绑定会话 epoch，忽略已被 MSF `-10003 / -10004` 或踢线失效的旧会话迟到回调。
+- `Dockerfile` 与 `docker-compose.yml` 仅通过 `LANG` 设置默认语言环境，不再强制覆盖 `LC_ALL` / `LANGUAGE`，确保用户自定义的 `LANG` 生效。
+- 支持通过 `config.qrcodePath` 隔离二维码文件路径，避免单元测试误删同机运行实例的 `/tmp/qrcode.png`。
+
 ## [0.4.6] - 2026-12-01
 
 ### 修复

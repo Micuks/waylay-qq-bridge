@@ -26,11 +26,9 @@ services:
       # - AUTO_LOGIN_QQ=123456789
       # Optional device name override reported to QQ (defaults to container hostname)
       - DEVICE_NAME=${DEVICE_NAME:-}
-      # Locale & timezone (defaults match typical Chinese desktop Linux)
+      # Locale & timezone (set via LANG so overrides take effect without LC_ALL shadowing)
       - TZ=${TZ:-Asia/Shanghai}
       - LANG=${LANG:-zh_CN.UTF-8}
-      - LANGUAGE=${LANGUAGE:-zh_CN:zh}
-      - LC_ALL=${LC_ALL:-zh_CN.UTF-8}
       # OneBot v11 forward WebSocket
       - ONEBOT_WS_PORT=3001
       - ONEBOT_WS_HOST=0.0.0.0

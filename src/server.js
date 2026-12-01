@@ -268,7 +268,8 @@ class BridgeServer {
   }
 
   _serveQrPng(res) {
-    fs.readFile("/tmp/qrcode.png", (err, buf) => {
+    const qrPath = (this.bridge && this.bridge.qrcodePath) || "/tmp/qrcode.png";
+    fs.readFile(qrPath, (err, buf) => {
       if (err) {
         res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
         return res.end("QR code not available yet");
@@ -284,8 +285,9 @@ class BridgeServer {
     const onebot = bridge.onebotAdapter || null;
     const milky = bridge.milkyAdapter || null;
     const selfInfo = bridge.selfInfo || {};
+    const qrPath = bridge.qrcodePath || "/tmp/qrcode.png";
     const qrAvailable = (() => {
-      try { return fs.statSync("/tmp/qrcode.png").size > 0; }
+      try { return fs.statSync(qrPath).size > 0; }
       catch { return false; }
     })();
 

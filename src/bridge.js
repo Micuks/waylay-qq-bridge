@@ -14,6 +14,9 @@ const SECURITY_KICK_PATTERN =
 const DEFAULT_SILENT_OFFLINE_GRACE_MS = 60000;
 const DEFAULT_SYNC_STALL_MS = 120000;
 const AUTH_INVALID_MSF_CODES = new Set([-10003, -10004]);
+// NTQQ self presence statuses that indicate an active connected session
+// (10=online, 30=away, 40=invisible, 50=busy, 60=chat-me, 70=do-not-disturb).
+const CONNECTED_PRESENCE_STATUSES = new Set([10, 30, 40, 50, 60, 70]);
 
 /**
  * Returns true when a kick notification indicates a security / risk-control /
@@ -38,10 +41,17 @@ class Bridge {
     this.session = null;
     this.loginService = null;
     this.selfInfo = { uin: "", uid: "", nickName: "" };
+    this._sessionIdentity = null;
+    this._recoverableOffline = false;
+    this._syncInProgress = false;
+    this._sessionEpoch = 0;
     this.sessionReady = false;
     this.offlineReason = "";
+    this._autoReloginPaused = false;
+    this._reloginTimer = null;
     this._offlineGraceTimer = null;
     this._syncStallTimer = null;
+    this.qrcodePath = config.qrcodePath || "/tmp/qrcode.png";
     this.server = null; // set externally after construction
     this.onebotAdapter = null; // set externally after construction
     this.milkyAdapter = null; // set externally after construction
@@ -50,6 +60,11 @@ class Bridge {
     this.packageJSON = JSON.parse(
       fs.readFileSync(path.join(this.appDir, "package.json"), "utf-8")
     );
+  }
+
+  /** True when the session is initialized, logged in, and not marked offline */
+  isOnline() {
+    return Boolean(this.session && this.sessionReady && this.selfInfo.uin);
   }
 
   /** Set the BridgeServer instance for pushing events */
@@ -83,8 +98,10 @@ class Bridge {
       this._handleSelfStatusChanged(event.data);
     } else if (event.eventName === "onNtMsgSyncStart") {
       this._noteMsgSyncStart();
-    } else if (event.eventName === "onNtMsgSyncEnd" || event.eventName === "onRecvMsg") {
-      this._noteSessionActivity();
+    } else if (event.eventName === "onNtMsgSyncEnd") {
+      this._noteMsgSyncEnd();
+    } else if (event.eventName === "onRecvMsg") {
+      this._noteRecvMsg();
     }
 
     if (this.server) {
@@ -109,6 +126,13 @@ class Bridge {
     }
   }
 
+  _cancelPendingRelogin() {
+    if (this._reloginTimer) {
+      clearTimeout(this._reloginTimer);
+      this._reloginTimer = null;
+    }
+  }
+
   _handleKickedOffLine(data) {
     const title = data?.tipsTitle || "下线通知";
     const desc  = data?.tipsDesc  || "";
@@ -120,18 +144,30 @@ class Bridge {
       `(kickedType=${kickedType}, securityKickedType=${securityKickedType}, sameDevice=${sameDevice})`
     );
     this._clearWatchdogs();
+    this._cancelPendingRelogin();
+    this._sessionEpoch++;
+    this._syncInProgress = false;
+    this._recoverableOffline = false;
+    this._sessionIdentity = null;
     this.sessionReady = false;
     // Flip login state so /api/status and the dashboard reflect reality.
     this.selfInfo = { uin: "", uid: "", nickName: "" };
     // Drop the stale QR on disk so /qrcode stops returning the old PNG.
-    try { fs.unlinkSync("/tmp/qrcode.png"); } catch (_) {}
+    try { fs.unlinkSync(this.qrcodePath); } catch (_) {}
 
     if (isSecurityKick(data)) {
+      this._autoReloginPaused = true;
       this.offlineReason = "security_kick";
       console.warn(
         "[bridge] Security / risk-control kick detected; pausing auto-relogin to avoid a kick loop or account freeze. " +
         "Check your deployment environment / account status, then log in manually via /qrcode or restart."
       );
+      return;
+    }
+
+    if (this._autoReloginPaused) {
+      this.offlineReason = "security_kick";
+      console.warn("[bridge] Auto-relogin remains paused after an earlier security kick; open /qrcode to log in manually.");
       return;
     }
 
@@ -153,21 +189,33 @@ class Bridge {
       return;
     }
     this._lastReloginAt = now;
-    console.log("[bridge] Attempting auto-relogin in 5s...");
-    const t = setTimeout(() => this._attemptLogin("Auto-relogin after kick"), 5000);
-    if (typeof t.unref === "function") t.unref();
+    const reloginDelayMs = this.config.reloginDelayMs ?? 5000;
+    console.log(`[bridge] Attempting auto-relogin in ${Math.round(reloginDelayMs / 1000)}s...`);
+    this._reloginTimer = setTimeout(() => {
+      this._reloginTimer = null;
+      if (this._autoReloginPaused) {
+        console.warn("[bridge] Skipping pending auto-relogin because security pause is active.");
+        return;
+      }
+      this._attemptLogin("Auto-relogin after kick");
+    }, reloginDelayMs);
+    if (typeof this._reloginTimer.unref === "function") this._reloginTimer.unref();
   }
 
   _handleSelfStatusChanged(data) {
-    if (!this.selfInfo.uin || !data || typeof data !== "object") return;
-    if (data.uin && String(data.uin) !== String(this.selfInfo.uin)) return;
-    if (data.uid && this.selfInfo.uid && data.uid !== this.selfInfo.uid) return;
+    if (!data || typeof data !== "object") return;
+    const identity = this.selfInfo.uin
+      ? this.selfInfo
+      : (this._recoverableOffline ? this._sessionIdentity : null);
+    if (!identity || !identity.uin) return;
+    if (data.uin && String(data.uin) !== String(identity.uin)) return;
+    if (data.uid && identity.uid && data.uid !== identity.uid) return;
 
     const status = Number(data.status);
     if (status === 20) {
       // status=20 indicates NTQQ entered offline state. Allow a grace window so
       // brief network blips that self-recover do not falsely invalidate the session.
-      if (this._offlineGraceTimer) return;
+      if (!this.selfInfo.uin || this._offlineGraceTimer) return;
       const graceMs = this.config.silentOfflineGraceMs ?? DEFAULT_SILENT_OFFLINE_GRACE_MS;
       console.warn(`[bridge] NTQQ reported self status=20 (offline); waiting ${Math.round(graceMs / 1000)}s for recovery...`);
       this._offlineGraceTimer = setTimeout(() => {
@@ -175,14 +223,20 @@ class Bridge {
         if (!this.selfInfo.uin) return;
         this._markSilentOffline(
           "self_offline",
-          `NTQQ remained offline (status=20) for ${Math.round(graceMs / 1000)}s without recovery`
+          `NTQQ remained offline (status=20) for ${Math.round(graceMs / 1000)}s without recovery`,
+          { recoverable: true }
         );
       }, graceMs);
       if (typeof this._offlineGraceTimer.unref === "function") this._offlineGraceTimer.unref();
-    } else if (status === 10 && this._offlineGraceTimer) {
-      console.log("[bridge] NTQQ self status recovered to online (status=10).");
-      clearTimeout(this._offlineGraceTimer);
-      this._offlineGraceTimer = null;
+    } else if (CONNECTED_PRESENCE_STATUSES.has(status)) {
+      if (this._offlineGraceTimer) {
+        console.log(`[bridge] NTQQ self status recovered to connected presence (status=${status}).`);
+        clearTimeout(this._offlineGraceTimer);
+        this._offlineGraceTimer = null;
+      }
+      if (this._recoverableOffline) {
+        this._restoreRecoveredSession(`status=${status}`);
+      }
     }
   }
 
@@ -191,43 +245,88 @@ class Bridge {
       ? Number(code.code ?? code.errCode ?? code.result)
       : Number(code);
     console.warn(`[bridge] MSF SSO error: code=${numCode}${desc ? ` desc=${desc}` : ""}`);
-    if (AUTH_INVALID_MSF_CODES.has(numCode) && this.selfInfo.uin) {
-      this._markSilentOffline("msf_auth_invalid", `MSF SSO auth error (${numCode})`);
+    if (AUTH_INVALID_MSF_CODES.has(numCode) && (this.selfInfo.uin || this._recoverableOffline)) {
+      this._markSilentOffline("msf_auth_invalid", `MSF SSO auth error (${numCode})`, { recoverable: false });
     }
   }
 
-  _noteMsgSyncStart() {
-    if (!this.sessionReady || !this.selfInfo.uin || this._syncStallTimer) return;
+  _armSyncStallTimer() {
+    if (this._syncStallTimer) {
+      clearTimeout(this._syncStallTimer);
+      this._syncStallTimer = null;
+    }
     const stallMs = this.config.syncStallMs ?? DEFAULT_SYNC_STALL_MS;
     this._syncStallTimer = setTimeout(() => {
       this._syncStallTimer = null;
       if (!this.selfInfo.uin) return;
       this._markSilentOffline(
         "sync_stalled",
-        `NTQQ message sync stalled for ${Math.round(stallMs / 1000)}s without onNtMsgSyncEnd`
+        `NTQQ message sync stalled for ${Math.round(stallMs / 1000)}s without onNtMsgSyncEnd`,
+        { recoverable: true }
       );
     }, stallMs);
     if (typeof this._syncStallTimer.unref === "function") this._syncStallTimer.unref();
   }
 
-  _noteSessionActivity() {
-    if (this._syncStallTimer) {
-      clearTimeout(this._syncStallTimer);
-      this._syncStallTimer = null;
+  _noteMsgSyncStart() {
+    if ((!this.sessionReady || !this.selfInfo.uin) && !this._recoverableOffline) return;
+    this._syncInProgress = true;
+    if (this.selfInfo.uin) {
+      this._armSyncStallTimer();
     }
+  }
+
+  _noteMsgSyncEnd() {
+    this._syncInProgress = false;
+    this._clearWatchdogs();
+    if (this._recoverableOffline) {
+      this._restoreRecoveredSession("onNtMsgSyncEnd");
+    }
+  }
+
+  _noteRecvMsg() {
     if (this._offlineGraceTimer) {
       clearTimeout(this._offlineGraceTimer);
       this._offlineGraceTimer = null;
     }
+    if (this._recoverableOffline) {
+      this._restoreRecoveredSession("onRecvMsg");
+    }
+    // Partial message delivery extends the sync inactivity deadline,
+    // but only onNtMsgSyncEnd or session teardown disarms the sync watchdog.
+    if (this._syncInProgress && this.selfInfo.uin) {
+      this._armSyncStallTimer();
+    }
   }
 
-  _markSilentOffline(reason, detail) {
+  _markSilentOffline(reason, detail, { recoverable = false } = {}) {
     this._clearWatchdogs();
+    if (recoverable) {
+      if (this.selfInfo.uin) {
+        this._sessionIdentity = { ...this.selfInfo };
+      }
+      this._recoverableOffline = Boolean(this._sessionIdentity && this._sessionIdentity.uin);
+    } else {
+      this._sessionEpoch++;
+      this._syncInProgress = false;
+      this._recoverableOffline = false;
+      this._sessionIdentity = null;
+      this._cancelPendingRelogin();
+    }
     this.sessionReady = false;
     this.offlineReason = reason;
     this.selfInfo = { uin: "", uid: "", nickName: "" };
-    try { fs.unlinkSync("/tmp/qrcode.png"); } catch (_) {}
+    try { fs.unlinkSync(this.qrcodePath); } catch (_) {}
     console.warn(`[bridge] Silent offline detected (${reason}): ${detail}. Marked session offline.`);
+  }
+
+  _restoreRecoveredSession(trigger) {
+    if (!this._recoverableOffline || !this._sessionIdentity || !this._sessionIdentity.uin) return;
+    this.selfInfo = { ...this._sessionIdentity };
+    this._recoverableOffline = false;
+    this.sessionReady = true;
+    this.offlineReason = "";
+    console.log(`[bridge] Session recovered via ${trigger}; restored uin=${this.selfInfo.uin}.`);
   }
 
   _getDeviceName() {
@@ -305,7 +404,7 @@ class Bridge {
                 b64 = b64.substring(commaIdx + 1);
               }
               const buf = Buffer.from(b64, "base64");
-              fs.writeFileSync("/tmp/qrcode.png", buf);
+              fs.writeFileSync(this.qrcodePath, buf);
               const host = this.config.host === "0.0.0.0" || this.config.host === "::" ? "0.0.0.0" : this.config.host;
               console.log(`[bridge] QR code saved (${buf.length} bytes). View at http://${host}:${this.config.port}/qrcode`);
             } else {
@@ -319,9 +418,15 @@ class Bridge {
           onQRCodeLoginSucceed: (data) => {
             console.log(`[bridge] Login success: uin=${data.uin} uid=${data.uid}`);
             this._clearWatchdogs();
+            this._cancelPendingRelogin();
+            this._autoReloginPaused = false;
+            this._recoverableOffline = false;
+            this._syncInProgress = false;
+            this.sessionReady = false;
             this.offlineReason = "";
             this.selfInfo.uin = data.uin;
             this.selfInfo.uid = data.uid;
+            this._sessionIdentity = { ...this.selfInfo };
             this._initSession(data.uin, data.uid);
           },
           onLoginFailed: (...args) => {
@@ -344,6 +449,10 @@ class Bridge {
    * and post-kick recovery.
    */
   async _attemptLogin(reason) {
+    if (this._autoReloginPaused) {
+      console.warn(`[bridge] ${reason} skipped — auto-relogin is paused after a security kick.`);
+      return;
+    }
     let uin = this.config.quickLoginQQ;
     if (!uin) {
       uin = await this._pickLastLoggedInUin();
@@ -387,6 +496,7 @@ class Bridge {
   // --- Session initialization ---
 
   async _initSession(uin, uid) {
+    const epoch = ++this._sessionEpoch;
     console.log("[bridge] Creating session...");
     const SessionClass = this.wrapper.NodeIQQNTWrapperSession;
 
@@ -478,7 +588,7 @@ class Bridge {
       onOpentelemetryInit: (info) => {
         if (info && info.is_init) {
           console.log("[bridge] Session initialized");
-          this._onSessionReady();
+          this._onSessionReady(epoch);
         }
       },
     }, onEvent);
@@ -514,7 +624,15 @@ class Bridge {
 
   // --- Register all listeners after session is ready ---
 
-  _onSessionReady() {
+  _onSessionReady(epoch) {
+    if (epoch !== undefined && epoch !== this._sessionEpoch) {
+      console.warn(`[bridge] Ignoring stale _onSessionReady for invalidated/superseded session epoch ${epoch} (current=${this._sessionEpoch})`);
+      return;
+    }
+    if (!this.selfInfo.uin) {
+      console.warn("[bridge] Ignoring _onSessionReady because session is no longer logged in.");
+      return;
+    }
     this.sessionReady = true;
     this.offlineReason = "";
     const s = this.session;
@@ -591,10 +709,15 @@ class Bridge {
     }
 
     // Notify self info
-    setTimeout(() => {
+    const notifyTimer = setTimeout(() => {
+      if (epoch !== undefined && epoch !== this._sessionEpoch) return;
+      if (!this.selfInfo.uin) return;
       try {
         const nickMap = s.getBuddyService().getBuddyNick([this.selfInfo.uid]);
         this.selfInfo.nickName = nickMap.get(this.selfInfo.uid) || "";
+        if (this._sessionIdentity && this._sessionIdentity.uin === this.selfInfo.uin) {
+          this._sessionIdentity.nickName = this.selfInfo.nickName;
+        }
         console.log(`[bridge] Self: ${this.selfInfo.nickName} (${this.selfInfo.uin})`);
       } catch (e) {
         console.warn("[bridge] Failed to get self nick:", e.message);
@@ -607,6 +730,7 @@ class Bridge {
       if (this.onebotAdapter) this.onebotAdapter.notifyLogin();
       if (this.milkyAdapter) this.milkyAdapter.notifyLogin();
     }, 3000);
+    if (typeof notifyTimer.unref === "function") notifyTimer.unref();
   }
 
   // --- Handle "call" requests ---

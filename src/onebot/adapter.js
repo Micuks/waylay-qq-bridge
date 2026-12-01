@@ -262,6 +262,9 @@ class OneBotAdapter {
   }
 
   _sendHeartbeat() {
+    const ready = typeof this.bridge.isOnline === "function"
+      ? this.bridge.isOnline()
+      : Boolean(this.bridge.session);
     const event = {
       time: Math.floor(Date.now() / 1000),
       self_id: Number(this.bridge.selfInfo.uin) || 0,
@@ -269,8 +272,8 @@ class OneBotAdapter {
       meta_event_type: "heartbeat",
       interval: 30000,
       status: {
-        online: !!this.bridge.session,
-        good: !!this.bridge.session,
+        online: ready,
+        good: ready,
       },
     };
     this._broadcast(event);
