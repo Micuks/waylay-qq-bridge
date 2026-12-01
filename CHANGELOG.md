@@ -2,6 +2,26 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.6] - 2026-12-01
+
+### 修复
+
+- 安全/风控踢线暂停自动重登：`onKickedOffLine` 现完整记录踢线字段（`kickedType` /
+  `securityKickedType` / `sameDevice`），检测到安全或外挂类风控踢线时自动暂停
+  `AUTO_RELOGIN`（`offline_reason: "security_kick"`），避免反复顶号死循环。
+- 补齐静默掉线（「假在线」）检测：监听 `onSelfStatusChanged (status=20)`（60s 恢复宽限期）、
+  `onMSFSsoError (-10003 / -10004)` 与 `onNtMsgSyncStart` 120s 同步卡死，及时刷新离线状态；
+  `/api/status` 新增 `session_ready` 和 `offline_reason` 字段。
+
+### 变更
+
+- 新增 `DEVICE_NAME`（及 `--device-name=`）覆盖上报给 QQ 的设备名称（`hostName` /
+  `deviceInfo.devName`）。
+- Docker 镜像与 `docker-compose.yml` 改为可配置主机名（`WAYLAY_HOSTNAME`，默认
+  `linux-desktop`，不再硬编码 `waylay`）、固定容器 MAC（`WAYLAY_MAC_ADDRESS`）、持久化
+  `/etc/machine-id`（软链至 `qq_data/.machine-id`），并默认启用 `TZ=Asia/Shanghai` 与
+  `zh_CN.UTF-8` 语言环境。
+
 ## [0.4.5] - 2026-11-30
 
 ### 修复

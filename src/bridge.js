@@ -8,6 +8,25 @@ const { resolveProfile } = require("./qq-profiles");
 
 const CMD_TRACE_TAG = "___";
 
+const SECURITY_KICK_PATTERN =
+  /外挂|违规|冻结|封禁|限制|风险|存在异常|安全|身份已失效|非法|第三方|插件|作弊|环境异常/;
+
+const DEFAULT_SILENT_OFFLINE_GRACE_MS = 60000;
+const DEFAULT_SYNC_STALL_MS = 120000;
+const AUTH_INVALID_MSF_CODES = new Set([-10003, -10004]);
+
+/**
+ * Returns true when a kick notification indicates a security / risk-control /
+ * anti-cheat kick rather than a routine conflict with another client login.
+ * Auto-relogin must pause on security kicks to avoid kick->relogin loops.
+ */
+function isSecurityKick(data) {
+  if (!data || typeof data !== "object") return false;
+  if (Number(data.securityKickedType) > 0) return true;
+  const text = `${data.tipsTitle || ""} ${data.tipsDesc || ""}`;
+  return SECURITY_KICK_PATTERN.test(text);
+}
+
 /**
  * Core bridge: initializes NTQQ wrapper.node, manages login/session,
  * registers listeners, and handles call/sendPB requests.
@@ -19,6 +38,10 @@ class Bridge {
     this.session = null;
     this.loginService = null;
     this.selfInfo = { uin: "", uid: "", nickName: "" };
+    this.sessionReady = false;
+    this.offlineReason = "";
+    this._offlineGraceTimer = null;
+    this._syncStallTimer = null;
     this.server = null; // set externally after construction
     this.onebotAdapter = null; // set externally after construction
     this.milkyAdapter = null; // set externally after construction
@@ -56,6 +79,12 @@ class Bridge {
 
     if (event.eventName === "onKickedOffLine") {
       this._handleKickedOffLine(event.data);
+    } else if (event.eventName === "onSelfStatusChanged") {
+      this._handleSelfStatusChanged(event.data);
+    } else if (event.eventName === "onNtMsgSyncStart") {
+      this._noteMsgSyncStart();
+    } else if (event.eventName === "onNtMsgSyncEnd" || event.eventName === "onRecvMsg") {
+      this._noteSessionActivity();
     }
 
     if (this.server) {
@@ -69,14 +98,44 @@ class Bridge {
     }
   }
 
+  _clearWatchdogs() {
+    if (this._offlineGraceTimer) {
+      clearTimeout(this._offlineGraceTimer);
+      this._offlineGraceTimer = null;
+    }
+    if (this._syncStallTimer) {
+      clearTimeout(this._syncStallTimer);
+      this._syncStallTimer = null;
+    }
+  }
+
   _handleKickedOffLine(data) {
     const title = data?.tipsTitle || "下线通知";
     const desc  = data?.tipsDesc  || "";
-    console.warn(`[bridge] Kicked offline · ${title}${desc ? " · " + desc : ""}`);
+    const kickedType = data?.kickedType;
+    const securityKickedType = data?.securityKickedType;
+    const sameDevice = data?.sameDevice;
+    console.warn(
+      `[bridge] Kicked offline · ${title}${desc ? " · " + desc : ""} ` +
+      `(kickedType=${kickedType}, securityKickedType=${securityKickedType}, sameDevice=${sameDevice})`
+    );
+    this._clearWatchdogs();
+    this.sessionReady = false;
     // Flip login state so /api/status and the dashboard reflect reality.
     this.selfInfo = { uin: "", uid: "", nickName: "" };
     // Drop the stale QR on disk so /qrcode stops returning the old PNG.
     try { fs.unlinkSync("/tmp/qrcode.png"); } catch (_) {}
+
+    if (isSecurityKick(data)) {
+      this.offlineReason = "security_kick";
+      console.warn(
+        "[bridge] Security / risk-control kick detected; pausing auto-relogin to avoid a kick loop or account freeze. " +
+        "Check your deployment environment / account status, then log in manually via /qrcode or restart."
+      );
+      return;
+    }
+
+    this.offlineReason = "kicked_offline";
 
     // Recover: without this, a kick leaves the bridge offline forever (no new
     // QR, no auto-login) until the process is restarted.
@@ -95,7 +154,84 @@ class Bridge {
     }
     this._lastReloginAt = now;
     console.log("[bridge] Attempting auto-relogin in 5s...");
-    setTimeout(() => this._attemptLogin("Auto-relogin after kick"), 5000);
+    const t = setTimeout(() => this._attemptLogin("Auto-relogin after kick"), 5000);
+    if (typeof t.unref === "function") t.unref();
+  }
+
+  _handleSelfStatusChanged(data) {
+    if (!this.selfInfo.uin || !data || typeof data !== "object") return;
+    if (data.uin && String(data.uin) !== String(this.selfInfo.uin)) return;
+    if (data.uid && this.selfInfo.uid && data.uid !== this.selfInfo.uid) return;
+
+    const status = Number(data.status);
+    if (status === 20) {
+      // status=20 indicates NTQQ entered offline state. Allow a grace window so
+      // brief network blips that self-recover do not falsely invalidate the session.
+      if (this._offlineGraceTimer) return;
+      const graceMs = this.config.silentOfflineGraceMs ?? DEFAULT_SILENT_OFFLINE_GRACE_MS;
+      console.warn(`[bridge] NTQQ reported self status=20 (offline); waiting ${Math.round(graceMs / 1000)}s for recovery...`);
+      this._offlineGraceTimer = setTimeout(() => {
+        this._offlineGraceTimer = null;
+        if (!this.selfInfo.uin) return;
+        this._markSilentOffline(
+          "self_offline",
+          `NTQQ remained offline (status=20) for ${Math.round(graceMs / 1000)}s without recovery`
+        );
+      }, graceMs);
+      if (typeof this._offlineGraceTimer.unref === "function") this._offlineGraceTimer.unref();
+    } else if (status === 10 && this._offlineGraceTimer) {
+      console.log("[bridge] NTQQ self status recovered to online (status=10).");
+      clearTimeout(this._offlineGraceTimer);
+      this._offlineGraceTimer = null;
+    }
+  }
+
+  _handleMsfSsoError(code, desc) {
+    const numCode = typeof code === "object" && code !== null
+      ? Number(code.code ?? code.errCode ?? code.result)
+      : Number(code);
+    console.warn(`[bridge] MSF SSO error: code=${numCode}${desc ? ` desc=${desc}` : ""}`);
+    if (AUTH_INVALID_MSF_CODES.has(numCode) && this.selfInfo.uin) {
+      this._markSilentOffline("msf_auth_invalid", `MSF SSO auth error (${numCode})`);
+    }
+  }
+
+  _noteMsgSyncStart() {
+    if (!this.sessionReady || !this.selfInfo.uin || this._syncStallTimer) return;
+    const stallMs = this.config.syncStallMs ?? DEFAULT_SYNC_STALL_MS;
+    this._syncStallTimer = setTimeout(() => {
+      this._syncStallTimer = null;
+      if (!this.selfInfo.uin) return;
+      this._markSilentOffline(
+        "sync_stalled",
+        `NTQQ message sync stalled for ${Math.round(stallMs / 1000)}s without onNtMsgSyncEnd`
+      );
+    }, stallMs);
+    if (typeof this._syncStallTimer.unref === "function") this._syncStallTimer.unref();
+  }
+
+  _noteSessionActivity() {
+    if (this._syncStallTimer) {
+      clearTimeout(this._syncStallTimer);
+      this._syncStallTimer = null;
+    }
+    if (this._offlineGraceTimer) {
+      clearTimeout(this._offlineGraceTimer);
+      this._offlineGraceTimer = null;
+    }
+  }
+
+  _markSilentOffline(reason, detail) {
+    this._clearWatchdogs();
+    this.sessionReady = false;
+    this.offlineReason = reason;
+    this.selfInfo = { uin: "", uid: "", nickName: "" };
+    try { fs.unlinkSync("/tmp/qrcode.png"); } catch (_) {}
+    console.warn(`[bridge] Silent offline detected (${reason}): ${detail}. Marked session offline.`);
+  }
+
+  _getDeviceName() {
+    return (this.config && this.config.deviceName) || os.hostname();
   }
 
   // --- Initialization ---
@@ -153,7 +289,7 @@ class Bridge {
       platVer: os.version(),
       commonPath: globalDataDir,
       clientVer: qqVer,
-      hostName: os.hostname(),
+      hostName: this._getDeviceName(),
       externalVersion: false,
     });
 
@@ -182,6 +318,8 @@ class Bridge {
           },
           onQRCodeLoginSucceed: (data) => {
             console.log(`[bridge] Login success: uin=${data.uin} uid=${data.uid}`);
+            this._clearWatchdogs();
+            this.offlineReason = "";
             this.selfInfo.uin = data.uin;
             this.selfInfo.uid = data.uid;
             this._initSession(data.uin, data.uid);
@@ -325,7 +463,7 @@ class Bridge {
         guid,
         buildVer: qqVer,
         localId: 2052,
-        devName: os.hostname(),
+        devName: this._getDeviceName(),
         devType: os.type(),
         vendorName: "",
         osVer: os.release(),
@@ -346,8 +484,12 @@ class Bridge {
     }, onEvent);
 
     const dependsAdapter = {
-      onMSFStatusChange() {},
-      onMSFSsoError() {},
+      onMSFStatusChange: (status) => {
+        console.log(`[bridge] MSF status change: ${JSON.stringify(status)}`);
+      },
+      onMSFSsoError: (code, desc) => {
+        this._handleMsfSsoError(code, desc);
+      },
       getGroupCode() {},
     };
     const dispatcherAdapter = {
@@ -373,6 +515,8 @@ class Bridge {
   // --- Register all listeners after session is ready ---
 
   _onSessionReady() {
+    this.sessionReady = true;
+    this.offlineReason = "";
     const s = this.session;
     const onEvent = (e) => this._onEvent(e);
     // Signal online and foreground status
@@ -657,4 +801,4 @@ function genUUID() {
   });
 }
 
-module.exports = { Bridge };
+module.exports = { Bridge, isSecurityKick };

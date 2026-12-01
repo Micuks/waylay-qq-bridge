@@ -14,8 +14,11 @@ function parseConfig() {
     host: process.env.BRIDGE_HOST || "0.0.0.0",
     quickLoginQQ: process.env.AUTO_LOGIN_QQ || "",
     // Auto re-login after being kicked offline (default on; set AUTO_RELOGIN=false to disable,
-    // e.g. if it causes a tug-of-war with another PC-slot login).
+    // e.g. if it causes a tug-of-war with another PC-slot login). Security/risk kicks always
+    // pause auto-relogin regardless of this flag.
     autoRelogin: process.env.AUTO_RELOGIN !== "false",
+    // Device name reported to QQ (login hostName + deviceInfo.devName). Defaults to os.hostname().
+    deviceName: process.env.DEVICE_NAME || "",
     qqResourceAppDir: process.env.QQ_APP_DIR || "/opt/QQ/resources/app",
 
     // OneBot v11 config
@@ -36,6 +39,7 @@ function parseConfig() {
     if (arg.startsWith("--host=")) config.host = arg.split("=")[1];
     if (arg.startsWith("--qq-app-dir=")) config.qqResourceAppDir = arg.split("=")[1];
     if (arg.startsWith("--quick-login=")) config.quickLoginQQ = arg.split("=")[1];
+    if (arg.startsWith("--device-name=")) config.deviceName = arg.split("=").slice(1).join("=");
     if (arg.startsWith("--onebot-ws-port=")) config.onebotWsPort = parseInt(arg.split("=")[1]);
     if (arg.startsWith("--onebot-ws-reverse=")) {
       config.onebotWsReverseUrls = parseJsonArray(arg.split("=").slice(1).join("="));

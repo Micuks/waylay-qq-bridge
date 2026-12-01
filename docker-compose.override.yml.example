@@ -28,3 +28,5 @@ services:
     # resolve to the same path inside the container. Remove if unused.
     volumes:
       - ${YUNZAI_DATA_PATH}:${YUNZAI_DATA_PATH}:ro
+      # Optional: pin an explicit host machine-id file instead of using ./qq_data/.machine-id
+      # - ./machine-id:/etc/machine-id:ro

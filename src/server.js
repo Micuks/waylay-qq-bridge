@@ -304,6 +304,8 @@ class BridgeServer {
       qq_profile: bridge.profile ? bridge.profile.label + " (" + bridge.profile.resolvedBy + ")" : "",
       uptime_sec: Math.floor((Date.now() - SERVER_START_MS) / 1000),
       logged_in: Boolean(selfInfo.uin),
+      session_ready: Boolean(bridge.sessionReady),
+      offline_reason: bridge.offlineReason || "",
       uin: selfInfo.uin || "",
       nickname: selfInfo.nickName || "",
       qrcode_available: qrAvailable,

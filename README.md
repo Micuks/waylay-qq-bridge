@@ -152,6 +152,11 @@ environment:
 | `BRIDGE_PORT` | `13000` | Bridge WebSocket/HTTP 端口 |
 | `BRIDGE_HOST` | `0.0.0.0` | 监听地址 |
 | `AUTO_LOGIN_QQ` | — | 快速登录 QQ 号 |
+| `AUTO_RELOGIN` | `true` | 普通踢线后自动重登（风控/安全踢线时会自动暂停，防死循环） |
+| `DEVICE_NAME` | 容器/宿主机 `hostname` | 上报给 QQ 的设备名称（覆盖 `hostName` / `devName`） |
+| `WAYLAY_HOSTNAME` | `linux-desktop` | Docker Compose 容器主机名（避免默认上报 `waylay`） |
+| `WAYLAY_MAC_ADDRESS` | `02:42:ac:11:00:52` | Docker Compose 固定容器 MAC（重建容器保持快速登录有效） |
+| `TZ` / `LANG` | `Asia/Shanghai` / `zh_CN.UTF-8` | 容器时区与语言环境 |
 | `ONEBOT_WS_PORT` | `0` | OneBot v11 正向 WS 端口（0 = 禁用） |
 | `ONEBOT_WS_HOST` | `0.0.0.0` | OneBot v11 监听地址 |
 | `ONEBOT_WS_REVERSE_URLS` | `[]` | 反向 WS URL 列表（JSON 数组） |

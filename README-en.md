@@ -152,6 +152,11 @@ environment:
 | `BRIDGE_PORT` | `13000` | Bridge WS/HTTP server port |
 | `BRIDGE_HOST` | `0.0.0.0` | Listen address |
 | `AUTO_LOGIN_QQ` | — | QQ number for quick login |
+| `AUTO_RELOGIN` | `true` | Auto re-login after routine kicks (always pauses on security/risk kicks) |
+| `DEVICE_NAME` | host/container `hostname` | Device name reported to QQ (`hostName` / `devName`) |
+| `WAYLAY_HOSTNAME` | `linux-desktop` | Docker Compose container hostname (avoids reporting `waylay`) |
+| `WAYLAY_MAC_ADDRESS` | `02:42:ac:11:00:52` | Pinned container MAC in Docker Compose (preserves quick-login across rebuilds) |
+| `TZ` / `LANG` | `Asia/Shanghai` / `zh_CN.UTF-8` | Container timezone and locale defaults |
 | `ONEBOT_WS_PORT` | `0` | OneBot v11 forward WS port (0 = disabled) |
 | `ONEBOT_WS_HOST` | `0.0.0.0` | OneBot v11 listen address |
 | `ONEBOT_WS_REVERSE_URLS` | `[]` | JSON array of reverse WS URLs |

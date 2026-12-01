@@ -26,8 +26,16 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get install -y --no-install-recommends \
       xvfb dbus x11-utils \
       libgbm1 libxshmfence1 ffmpeg \
+      locales tzdata \
       /tmp/qq.deb && \
+    sed -i '/zh_CN.UTF-8/s/^# //g' /etc/locale.gen && \
+    locale-gen zh_CN.UTF-8 && \
     rm -f /tmp/qq.deb
+
+ENV TZ=Asia/Shanghai \
+    LANG=zh_CN.UTF-8 \
+    LANGUAGE=zh_CN:zh \
+    LC_ALL=zh_CN.UTF-8
 
 # Use npmmirror for faster npm downloads in China
 # RUN npm config set registry https://registry.npmmirror.com
@@ -44,6 +52,13 @@ RUN set -e; \
         usermod  -l "${USER_NAME}" -d "/home/${USER_NAME}" -m node; \
     fi; \
     chown -R "${APP_UID}:${APP_GID}" "/home/${USER_NAME}"
+
+# Persist /etc/machine-id (and dbus machine-id) inside the mounted QQ data volume
+# so container recreations and image upgrades preserve a stable device identity.
+# Users who explicitly bind-mount /etc/machine-id override this symlink cleanly.
+RUN mkdir -p /var/lib/dbus && \
+    ln -sf "/home/${USER_NAME}/.config/QQ/.machine-id" /etc/machine-id && \
+    ln -sf /etc/machine-id /var/lib/dbus/machine-id
 
 # Root-only build steps first, so we only need a single USER switch below.
 # Patch QQ's package.json to load our bridge entry; result is world-readable
