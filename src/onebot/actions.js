@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { oneBotToNt, resolveMediaFile } = require("./message");
 const { createListener } = require("../listener");
+const { fetchMemberPage } = require("../adapter-session");
 const { VERSION } = require("../version");
 
 /**
@@ -90,9 +91,8 @@ handlers.get_stranger_info = async (params, bridge, eventTranslator) => {
   const uid = eventTranslator.getUidByUin(userId);
   if (uid) {
     try {
-      const profilePromise = eventTranslator.waitForProfile(uid, 5000);
-      bridge.session.getProfileService().getUserSimpleInfo(false, [uid]);
-      const profile = await profilePromise;
+      const profile = await eventTranslator.waitForProfile(uid, 5000,
+        () => bridge.session.getProfileService().getUserSimpleInfo(false, [uid]));
       const nick = profile?.coreInfo?.nick || profile?.nick || "";
       if (nick) {
         return { user_id: Number(userId), nickname: nick, sex: "unknown", age: 0 };
@@ -144,9 +144,7 @@ handlers.get_group_info = async (params, bridge, eventTranslator) => {
 async function fetchGroupMembersAndWait(bridge, groupId, eventTranslator) {
   const groupService = bridge.session.getGroupService();
   try {
-    const sceneId = groupService.createMemberListScene(groupId, `fetch_${Date.now()}`);
-    await groupService.getNextMemberList(sceneId, undefined, 3000);
-    try { groupService.destroyMemberListScene(sceneId); } catch {}
+    await fetchMemberPage(groupService, groupId, `fetch_${Date.now()}`);
   } catch {}
   // Wait briefly for onMemberListChange events to populate cache
   await new Promise((r) => setTimeout(r, 500));
@@ -537,7 +535,8 @@ async function sendForwardMsg(messages, destPeer, bridge, eventTranslator) {
   }
 
   const selfPeer = { chatType: 1, peerUid: selfUid, guildId: "" };
-  const msgService = bridge.session.getMsgService();
+  const session = bridge.session;
+  const msgService = session.getMsgService();
   const pendingQueue = []; // FIFO: onAddSendMsg resolvers in send order
   const msgInfos = [];
 
@@ -558,6 +557,7 @@ async function sendForwardMsg(messages, destPeer, bridge, eventTranslator) {
       if (!content || content.length === 0) continue;
 
       const elements = await oneBotToNt(content);
+      if (bridge.session !== session) throw new Error("Session changed");
       if (!elements.length) continue;
 
       // Register media files with NTQQ
@@ -593,14 +593,14 @@ async function sendForwardMsg(messages, destPeer, bridge, eventTranslator) {
         const timer = setTimeout(() => reject(new Error("onAddSendMsg timeout")), 60000);
         pendingQueue.push({ resolve, reject, timer });
       });
-      await msgService.sendMsg("0", selfPeer, elements, new Map());
-      const msgId = await msgIdPromise;
+      const [msgId] = await Promise.all([msgIdPromise, msgService.sendMsg("0", selfPeer, elements, new Map())]);
 
       const nickname = node.nickname || node.data?.name || node.data?.nickname || bridge.selfInfo.nickName || "";
       msgInfos.push({ msgId, senderShowName: nickname });
     }
 
     if (msgInfos.length === 0) return { message_id: 0 };
+    if (bridge.session !== session) throw new Error("Session changed");
 
     const fwdWaiter = typeof eventTranslator.waitForSendMsg === "function"
       ? eventTranslator.waitForSendMsg(destPeer, 5000)
@@ -622,6 +622,7 @@ async function sendForwardMsg(messages, destPeer, bridge, eventTranslator) {
     return { message_id: 0 };
 
   } catch (e) {
+    if (bridge.session !== session) throw e;
     console.error("[forward] multiForwardMsg failed:", e.message, "- falling back to individual send");
     return await _sendForwardFallback(messages, destPeer, bridge, eventTranslator);
   } finally {

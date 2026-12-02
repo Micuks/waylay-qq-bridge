@@ -1,57 +1,33 @@
 "use strict";
 
-/**
- * Entry point for Waylay inside QQ's Electron runtime.
- *
- * Modes (WAYLAY_MODE env var or --mode= CLI flag):
- *   - standalone (default): Loads wrapper.node directly with minimal RAM.
- *   - official: Boots the unmodified official Linux QQ app (_originalMain)
- *     inside Xvfb so QQ itself manages the engine, session, RDelivery, and
- *     background lifecycle, then attaches Waylay to the live wrapper.node
- *     singletons for maximum long-running stability.
- */
-
+// Installed as QQ's package main. Load its recorded original launcher before
+// Electron emits ready so official QQ can install its own startup handlers.
 const fs = require("fs");
 const path = require("path");
-
-module.paths.push("/app/qq-bridge/node_modules");
-
-function resolveMode() {
-  for (const arg of process.argv) {
-    if (arg.startsWith("--mode=")) {
-      return arg.split("=")[1].trim().toLowerCase();
-    }
-  }
-  return (process.env.WAYLAY_MODE || "standalone").trim().toLowerCase();
-}
-
-const mode = resolveMode() === "official" ? "official" : "standalone";
-process.env.WAYLAY_MODE = mode;
-
 const { app } = require("electron");
-app.disableHardwareAcceleration();
+const bridgeDir = path.resolve(process.env.WAYLAY_DIR || "/app/qq-bridge");
 
-if (mode === "official") {
-  console.log("[hook] Starting bridge in official client mode...");
-  let originalMain = "./application.asar/app_launcher/index.js";
-  try {
-    const pkgPath = path.join(__dirname, "package.json");
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
-    if (pkg._originalMain) originalMain = pkg._originalMain;
-  } catch (e) {
-    console.warn("[hook] Failed to read _originalMain from package.json, using default:", e.message);
+async function boot() {
+  const { resolveMode } = require(path.join(bridgeDir, "src/mode.js"));
+  const mode = resolveMode(process.argv, process.env);
+  process.env.WAYLAY_MODE = mode;
+  app.disableHardwareAcceleration();
+  if (mode === "official") {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
+    if (typeof pkg._originalMain !== "string" || !pkg._originalMain.trim()) {
+      throw new Error("Official QQ launcher is missing from package.json (_originalMain)");
+    }
+    const main = require.resolve(path.resolve(__dirname, pkg._originalMain));
+    if (main === __filename) throw new Error("Official QQ launcher points back to the bridge entry");
+    require(main);
   }
-  const resolvedOriginal = path.resolve(__dirname, originalMain);
-  require(resolvedOriginal);
-
-  app.whenReady().then(() => {
-    console.log("[hook] Official QQ app ready, attaching waylay bridge...");
-    require("/app/qq-bridge/src/index.js");
-  });
-} else {
-  console.log("[hook] Starting bridge in standalone mode...");
-  app.whenReady().then(() => {
-    console.log("[hook] App ready, loading bridge...");
-    require("/app/qq-bridge/src/index.js");
-  });
+  await app.whenReady();
+  // The official singleton belongs to the QQ package whose launcher ran.
+  const boot = mode === "official" ? { mode, qqResourceAppDir: __dirname } : { mode };
+  await require(path.join(bridgeDir, "src/index.js")).start(boot);
 }
+
+boot().catch((error) => {
+  console.error("[entry] QQ bridge startup failed:", error);
+  app.exit(1);
+});

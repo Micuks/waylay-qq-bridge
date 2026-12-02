@@ -1,5 +1,11 @@
 "use strict";
 
+function addNativeListener(service, method, listener) {
+  const id = service[method](listener);
+  if (id === false || (typeof id === "number" && id < 0)) throw new Error(`QQ rejected ${method}`);
+  return id;
+}
+
 /**
  * Creates a Proxy-based listener that captures all callback invocations.
  * When NTQQ calls any method on the listener (e.g. onRecvMsg), the Proxy
@@ -44,4 +50,4 @@ function createListener(listenerName, overrides = {}, onEvent) {
   });
 }
 
-module.exports = { createListener };
+module.exports = { createListener, addNativeListener };

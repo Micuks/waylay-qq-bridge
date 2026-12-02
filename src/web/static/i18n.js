@@ -37,6 +37,43 @@
       "status.row.version": "版本",
       "status.row.uptime":  "运行时长",
       "status.row.login":   "登录态",
+      "status.row.mode":    "运行模式",
+      "status.row.ready":   "会话",
+      "status.row.reason":  "离线原因",
+      "status.liveness":    "会话检测",
+      "status.row.probe":   "定时检测",
+      "status.row.msf":     "MSF 状态",
+      "status.row.checked": "上次检测",
+      "status.row.ok":      "上次成功",
+      "status.row.failures": "连续失败",
+      "status.row.error":   "上次错误",
+      "status.unknown":     "状态未知",
+      "status.unavailable": "无法读取实例状态",
+      "status.signedOut":   "未登录",
+      "status.ready":       "会话已就绪",
+      "status.preparing":   "正在准备会话",
+      "status.notReady":    "未就绪",
+      "probe.pending":      "等待首次检测",
+      "probe.ok":           "最近检测正常",
+      "probe.failed":       "最近检测失败",
+      "probe.unknown":      "未取得有效读数",
+      "status.disabled":    "已关闭",
+      "status.connected":   "已连接",
+      "status.disconnected": "未连接",
+      "mode.standalone":    "独立模式",
+      "mode.official":      "官方客户端",
+      "reason.security_kick": "QQ 安全检查要求重新登录",
+      "reason.kicked_offline": "QQ 已将此会话踢下线",
+      "reason.self_offline": "QQ 账号持续处于离线状态",
+      "reason.sync_stalled": "消息同步超时",
+      "reason.msf_auth_invalid": "MSF 鉴权失效",
+      "reason.msf_disconnected": "MSF 连接中断",
+      "reason.liveness_probe_failed": "会话连续检测失败",
+      "reason.logged_out": "QQ 已退出登录",
+      "reason.session_init_failed": "QQ 会话初始化失败",
+      "reason.official_identity_unavailable": "官方客户端的当前账号待确认",
+      "reason.official_attach_timeout": "等待官方客户端会话就绪超时",
+      "reason.official_session_changed": "官方客户端已切换会话",
       "status.row.bport":   "Bridge 端口",
       "status.row.wsclients": "WS 客户端",
       "status.row.onebot":  "OneBot v11",
@@ -51,7 +88,7 @@
 
       "arch.micro":         "工作原理",
       "arch.h":             "直连 wrapper.node · 无抽象层",
-      "arch.body":          "Waylay 在 QQ 的 Electron 进程中运行（补丁入口点），直接加载 wrapper.node，并在 WebSocket 端口上暴露 OneBot v11 + Milky。无内存注入，无协议重写，无浏览器侧 UI。",
+      "arch.body":          "Waylay 在 QQ 的 Electron 进程中提供 OneBot v11 和 Milky 接口。独立模式由 Waylay 初始化内核，官方客户端模式由 QQ 管理登录和会话。",
 
       "lat.micro":          "查询延迟 · 10 轮平均值",
       "lat.h":              "极速读取 — 全部来自内存缓存",
@@ -65,18 +102,17 @@
       "code.copied":        "已复制",
       "code.text":          "TEXT",
 
-      "qr.header":          "bridge · :13000/qrcode",
+      "qr.header":          "QQ 登录",
       "qr.pill.waiting":    "等待扫码",
-      "qr.pill.loggedin":   "已登录",
       "qr.scan":            "请使用 QQ 手机版扫码登录",
-      "qr.hint":            "或设置 <code>AUTO_LOGIN_QQ</code> 环境变量，重启时跳过扫码。",
+      "qr.imageAlt":        "QQ 登录二维码",
+      "qr.manual":          "点击“刷新二维码”获取登录码。",
+      "qr.wait":            "正在等待 QQ 客户端。",
+      "qr.requesting":      "正在请求新二维码…",
+      "qr.refreshFailed":   "刷新失败，请稍后重试。",
       "qr.refresh":         "刷新二维码",
       "qr.status.checking": "检查中…",
-      "qr.status.waiting":  "等待中 · 请用 QQ 手机版扫码",
-      "qr.status.missing":  "二维码尚未就绪 · 等待内核",
-      "qr.status.loggedin": "已登录",
       "qr.empty":           "二维码尚未生成",
-      "qr.empty.sub":       "等待内核",
       "qr.loggedin":        "已登录",
 
       "footer.brand":       "waylay · 无头 ntqq 桥接",
@@ -118,6 +154,43 @@
       "status.row.version": "version",
       "status.row.uptime":  "uptime",
       "status.row.login":   "login",
+      "status.row.mode":    "mode",
+      "status.row.ready":   "session",
+      "status.row.reason":  "offline reason",
+      "status.liveness":    "Session liveness",
+      "status.row.probe":   "periodic checks",
+      "status.row.msf":     "MSF status",
+      "status.row.checked": "last checked",
+      "status.row.ok":      "last success",
+      "status.row.failures": "consecutive failures",
+      "status.row.error":   "last error",
+      "status.unknown":     "Status unknown",
+      "status.unavailable": "Instance status unavailable",
+      "status.signedOut":   "Signed out",
+      "status.ready":       "Session ready",
+      "status.preparing":   "Preparing session",
+      "status.notReady":    "Not ready",
+      "probe.pending":      "Awaiting first check",
+      "probe.ok":           "Last check passed",
+      "probe.failed":       "Last check failed",
+      "probe.unknown":      "Inconclusive reading",
+      "status.disabled":    "Disabled",
+      "status.connected":   "Connected",
+      "status.disconnected": "Disconnected",
+      "mode.standalone":    "Standalone",
+      "mode.official":      "Official QQ client",
+      "reason.security_kick": "QQ requires a new login after a security check",
+      "reason.kicked_offline": "QQ ended this session",
+      "reason.self_offline": "QQ account remained offline",
+      "reason.sync_stalled": "Message sync timed out",
+      "reason.msf_auth_invalid": "MSF authentication expired",
+      "reason.msf_disconnected": "MSF connection lost",
+      "reason.liveness_probe_failed": "Repeated session checks failed",
+      "reason.logged_out": "QQ signed out",
+      "reason.session_init_failed": "QQ session initialization failed",
+      "reason.official_identity_unavailable": "Official QQ account needs confirmation",
+      "reason.official_attach_timeout": "Timed out waiting for the official QQ session",
+      "reason.official_session_changed": "Official QQ switched sessions",
       "status.row.bport":   "bridge port",
       "status.row.wsclients": "ws clients",
       "status.row.onebot":  "onebot v11",
@@ -132,7 +205,7 @@
 
       "arch.micro":         "How it works",
       "arch.h":             "Direct wrapper.node · no abstraction",
-      "arch.body":          "Waylay runs inside QQ's Electron process with a patched entry point, loads wrapper.node directly, and exposes OneBot v11 + Milky on clean WebSocket ports. No memory injection. No protocol reimplementation. No browser-side UI.",
+      "arch.body":          "Waylay serves OneBot v11 and Milky from QQ’s Electron process. In standalone mode Waylay initializes the kernel. In official mode the QQ client manages login and the session.",
 
       "lat.micro":          "Query latency · 10-round average",
       "lat.h":              "Fast, because reads come from memory",
@@ -146,19 +219,18 @@
       "code.copied":        "copied",
       "code.text":          "text",
 
-      "qr.header":          "bridge · :13000/qrcode",
-      "qr.pill.waiting":    "waiting",
-      "qr.pill.loggedin":   "logged in",
+      "qr.header":          "QQ login",
+      "qr.pill.waiting":    "Waiting for scan",
       "qr.scan":            "Scan with QQ Mobile",
-      "qr.hint":            "Or set <code>AUTO_LOGIN_QQ</code> to skip the scan on restart.",
-      "qr.refresh":         "refresh qr",
+      "qr.imageAlt":        "QQ login QR code",
+      "qr.manual":          "Select “Refresh QR” to get a login code.",
+      "qr.wait":            "Waiting for the QQ client.",
+      "qr.requesting":      "Requesting a new QR code…",
+      "qr.refreshFailed":   "Refresh failed. Try again shortly.",
+      "qr.refresh":         "Refresh QR",
       "qr.status.checking": "checking…",
-      "qr.status.waiting":  "waiting · scan with QQ Mobile",
-      "qr.status.missing":  "no qr yet · waiting for kernel",
-      "qr.status.loggedin": "logged in",
       "qr.empty":           "no qr available yet",
-      "qr.empty.sub":       "waiting for kernel",
-      "qr.loggedin":        "logged in",
+      "qr.loggedin":        "Signed in",
 
       "footer.brand":       "waylay · headless ntqq bridge",
       "footer.brand.qr":    "waylay · login",
@@ -172,12 +244,12 @@
   };
 
   function detect() {
+    const qs = new URLSearchParams(location.search).get("lang");
+    if (qs === "zh" || qs === "en") return qs;
     try {
       const stored = localStorage.getItem(STORAGE);
       if (stored === "zh" || stored === "en") return stored;
     } catch (_) {}
-    const qs = new URLSearchParams(location.search).get("lang");
-    if (qs === "zh" || qs === "en") return qs;
     const nav = (navigator.language || "").toLowerCase();
     if (nav.startsWith("zh")) return "zh";
     if (nav.startsWith("en")) return "en";
@@ -222,6 +294,7 @@
     lang = next;
     try { localStorage.setItem(STORAGE, lang); } catch (_) {}
     applyTo();
+    document.dispatchEvent(new Event("wl-language-change"));
   }
 
   function toggleLang() { setLang(lang === "zh" ? "en" : "zh"); }

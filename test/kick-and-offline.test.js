@@ -36,6 +36,7 @@ function makeBridge(extraConfig = {}) {
     ...extraConfig,
   });
   bridge.session = { mock: true };
+  bridge.loginService = {};
   bridge.selfInfo = { uin: "3597656306", uid: "u_test", nickName: "喵喵" };
   bridge._sessionIdentity = { ...bridge.selfInfo };
   bridge._sessionEpoch = 1;
@@ -384,6 +385,7 @@ describe("Bridge kick and silent-offline handling", () => {
     assert.equal(parsed.logged_in, false);
     assert.equal(parsed.session_ready, false);
     assert.equal(parsed.offline_reason, "security_kick");
-    assert.equal(parsed.qrcode_available, true);
+    // A file left on disk is not a QR received by this bridge instance.
+    assert.equal(parsed.qrcode_available, false);
   });
 });

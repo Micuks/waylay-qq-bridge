@@ -23,12 +23,16 @@ services:
       # Runtime mode:
       #   - standalone (default): lightweight direct wrapper.node (~150MB RAM)
       #   - official: runs unmodified official Linux QQ inside Xvfb and attaches
-      #     Waylay to the live singletons (recommended for maximum long-running stability)
+      #     Waylay to the live singletons
       - WAYLAY_MODE=${WAYLAY_MODE:-standalone}
       - BRIDGE_PORT=13000
       - BRIDGE_HOST=0.0.0.0
       # Quick login: set your QQ number to skip QR code on restart
-      # - AUTO_LOGIN_QQ=123456789
+      - AUTO_LOGIN_QQ=${AUTO_LOGIN_QQ:-}
+      - AUTO_RELOGIN=${AUTO_RELOGIN:-true}
+      - LIVENESS_CHECK_INTERVAL_MS=${LIVENESS_CHECK_INTERVAL_MS:-30000}
+      - LIVENESS_FAIL_THRESHOLD=${LIVENESS_FAIL_THRESHOLD:-2}
+      - MSF_DISCONNECT_GRACE_MS=${MSF_DISCONNECT_GRACE_MS:-60000}
       # Optional device name override reported to QQ (defaults to container hostname)
       - DEVICE_NAME=${DEVICE_NAME:-}
       # Locale & timezone (set via LANG so overrides take effect without LC_ALL shadowing)

@@ -21,7 +21,7 @@
 
 ## About
 
-Waylay is a lightweight headless NTQQ bridge written in plain JavaScript with built-in OneBot v11 protocol support. It loads QQ's `wrapper.node` native module directly to communicate with the QQ kernel — ideal for minimal deployments with low resource requirements.
+Waylay connects bot frameworks to the Linux QQ kernel through `wrapper.node` in QQ's Electron process. Its two runtime modes share one image, the OneBot v11 and Milky interfaces, and the web console.
 
 ## Highlights
 
@@ -29,10 +29,10 @@ Waylay is a lightweight headless NTQQ bridge written in plain JavaScript with bu
 - **Fast queries** — Event-driven in-memory cache, sub-millisecond read responses
 - **Non-blocking I/O** — Async media downloads and audio/video probing, never blocks message processing
 - **Simple architecture** — Direct `wrapper.node` calls, no extra abstraction layers
-- **Low resource usage** — Single-process, no WebUI / database / logging framework overhead
+- **Standalone mode** — Waylay initializes the kernel and manages its own session for lightweight deployments
 - **Multi-protocol** — Built-in OneBot v11 and Milky protocol support
 - **Ready to deploy** — Docker one-liner, connects directly to Yunzai / Koishi
-- **Quick login** — Supports QQ number quick login, skip QR code on container restart
+- **Quick login** — Reuse login credentials saved by QQ when restarting a container
 - **LLOneBot compatible** — Also provides LLOneBot-compatible WebSocket protocol (port 13000)
 - **Web console** — Built-in browser dashboard using the Waylay design system (landing + docs + login QR + `/api/status`), no extra service required
 
@@ -42,11 +42,14 @@ Waylay is a lightweight headless NTQQ bridge written in plain JavaScript with bu
 Bot Framework (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node ←→ QQ Server
 ```
 
-1. Runs inside QQ's Electron process (patched `package.json` entry point)
-2. Loads NTQQ's `wrapper.node` native module directly
-3. Initializes QQ kernel, handles login (QR code or quick login)
-4. Registers kernel event listeners (messages, groups, friends, etc.)
-5. Exposes OneBot v11 WebSocket (port 3001) and Bridge WebSocket (port 13000)
+| `WAYLAY_MODE` | Login and session ownership |
+|---|---|
+| `standalone` (default) | Waylay loads the kernel, initializes the engine and session, and manages the connection and its cleanup. |
+| `official` | The original QQ application entry runs under Xvfb. QQ manages its engine, session, and ticket refresh. Waylay attaches listeners after it can identify the current account and the message, buddy, group, and profile services are ready. If the account cannot be identified, the console offers a QR login for confirmation. |
+
+Both modes support QR login, quick login, and session monitoring. With the supplied Compose file, set `WAYLAY_MODE=official` in `.env` and run `docker compose up -d`. When starting Electron directly, `--mode=official` overrides the environment setting. The dashboard and `GET /api/status` show the active mode.
+
+After a routine disconnect, official mode can observe QQ's own login and reattach even with `AUTO_RELOGIN=false`. A security kick pauses recovery until the user requests a fresh QR code and completes login.
 
 ## Web Console
 
@@ -55,15 +58,23 @@ Port `13000` serves both the Bridge WebSocket and a browser console built on the
 | Path | Description |
 |------|-------------|
 | `GET /` | Landing page: brand, live status, architecture diagram, latency comparison (HTML for browsers, JSON for everything else) |
-| `GET /qrcode` | Login shell: embedded QR + status pill, polls login state (curl/scripts still receive the raw PNG) |
-| `GET /qrcode.png` | Always returns the raw QR PNG, convenient for scripting |
-| `GET /api/status` | Live JSON: version, uptime, login info, adapter state and connected client counts |
+| `GET /qrcode` | Login page with a manual refresh button for browsers. Image requests get the same response as `/qrcode.png`. |
+| `GET /qrcode.png` | Current login PNG. Returns 404 while waiting for a code, after invalidation, or once signed in. |
+| `GET /api/refresh-qr` | Manually request a fresh code. Returns 200 and `{"ok":true}` for an accepted request, or 503 and `{"ok":false}` when unavailable. `qrcode_available` becomes true when the image arrives. |
+| `GET /api/status` | Runtime mode, login and session state, offline reason, the latest local checks, and adapter client counts. |
 | `GET /docs` | 302-redirects to the external documentation site (defaults to `https://waylay-wiki.micuks.click/`, override with `WAYLAY_WIKI_URL`) |
 | `GET /static/*` `GET /assets/*` | Design-system CSS / JS / SVG assets |
 
 > The console deliberately does not duplicate the long-form guides, protocol reference, action list, or framework integration docs — those live at [waylay-wiki.micuks.click](https://waylay-wiki.micuks.click/) so there is one source of truth. The console only carries information bound to the running instance.
 
-UI defaults to Chinese (`zh`); the header button toggles to English (`en`). Light (Parchment) / dark (Obsidian) themes follow the OS preference and can also be toggled. All preferences are persisted to `localStorage`; `?lang=en` and `?theme=dark` work as URL overrides.
+The console uses the browser's Chinese or English preference and falls back to Chinese. The header switches the language and light or dark theme. Preferences are saved in `localStorage`. Use `?lang=en` or `?theme=dark` to override them.
+
+### Reading instance status
+
+- `status: "ok"` reports that the HTTP service is responding. `logged_in` means the kernel has identified the authenticated account. `session_ready` means its session is usable. Between QR confirmation and service attachment these values can be `true` and `false` respectively. An online session has both values set to `true` and an empty `offline_reason`. OneBot `get_status` and heartbeats use session readiness.
+- `offline_reason` can report `msf_disconnected` (the MSF disconnect grace period elapsed), `liveness_probe_failed` (repeated probe failures), `msf_auth_invalid` (authentication expired), or `security_kick` (QQ requested a security check). A security kick pauses automatic relogin. Complete any confirmation in QQ, then use the login page to request and scan a new code.
+- `liveness.enabled` indicates whether periodic checks are enabled. `last_result` is `ok`, `failed` or `unknown` (inconclusive), and is `null` before the first check. `msf_status` is the last observed MSF state, with `1` meaning connected and `null` meaning unobserved. `last_check_at` and `last_ok_at` are Unix timestamps in milliseconds for the most recent check and success. Zero means no observation. `consecutive_failures` and `last_error` describe recent failures. Checks read local client services. A check without a usable reading leaves the success timestamp unchanged.
+- `qrcode_refreshable` indicates whether a user can request a code. `qrcode_available` indicates whether the current image can be fetched. Polling status or fetching the image is read-only.
 
 ### Preview
 
@@ -83,8 +94,9 @@ The full visual system (palette, typography, components) is documented in [docs/
 ### Option 1: Docker Hub (Recommended)
 
 ```bash
-docker run -d --name waylay --privileged \
+docker run -d --name waylay \
   -p 13000:13000 -p 3001:3001 \
+  -e ONEBOT_WS_PORT=3001 \
   micuks/waylay:latest
 ```
 
@@ -93,13 +105,13 @@ Then visit `http://localhost:13000/qrcode` to scan the QR code and log in.
 With parameters (quick login + reverse WS):
 
 ```bash
-docker run -d --name waylay --privileged \
+docker run -d --name waylay \
   -p 13000:13000 -p 3001:3001 \
   -e AUTO_LOGIN_QQ=123456789 \
   -e ONEBOT_WS_PORT=3001 \
   -e 'ONEBOT_WS_REVERSE_URLS=["ws://host.docker.internal:2536/OneBotv11"]' \
   --add-host=host.docker.internal:host-gateway \
-  -v waylay_qq:/root/.config/QQ \
+  -v waylay_qq:/home/node/.config/QQ \
   micuks/waylay:latest
 ```
 
@@ -122,7 +134,7 @@ After installation:
 ```bash
 sudo systemctl start waylay    # Start
 sudo systemctl enable waylay   # Auto-start on boot
-curl http://localhost:13000/qrcode  # View login QR code
+curl -fsS http://localhost:13000/api/status  # Check the running instance
 journalctl -u waylay -f        # View logs
 ```
 
@@ -131,6 +143,7 @@ journalctl -u waylay -f        # View logs
 ```bash
 git clone https://github.com/Micuks/waylay-qq-bridge.git
 cd waylay-qq-bridge
+# In docker-compose.yml, enable "build: ." and comment out the image line.
 docker compose up -d --build
 ```
 
@@ -138,7 +151,7 @@ docker compose up -d --build
 
 ### Quick Login
 
-Set the `AUTO_LOGIN_QQ` environment variable to skip QR code scanning:
+Set `AUTO_LOGIN_QQ` to the account number to try credentials already saved for that account. Open `/qrcode` when QQ requests a scan.
 
 ```yaml
 environment:
@@ -149,10 +162,14 @@ environment:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `WAYLAY_MODE` | `standalone` | `standalone` initializes the kernel in Waylay. `official` attaches to a session managed by the QQ client. |
 | `BRIDGE_PORT` | `13000` | Bridge WS/HTTP server port |
 | `BRIDGE_HOST` | `0.0.0.0` | Listen address |
 | `AUTO_LOGIN_QQ` | — | QQ number for quick login |
-| `AUTO_RELOGIN` | `true` | Auto re-login after routine kicks (always pauses on security/risk kicks) |
+| `AUTO_RELOGIN` | `true` | Retry login after a routine kick or MSF authentication failure. Security kicks pause automatic retries. |
+| `LIVENESS_CHECK_INTERVAL_MS` | `30000` | Interval between local session checks in milliseconds. Zero disables periodic checks. Kernel events still update the session state. |
+| `LIVENESS_FAIL_THRESHOLD` | `2` | Consecutive failed checks before marking the session offline. Minimum 1. |
+| `MSF_DISCONNECT_GRACE_MS` | `60000` | Milliseconds to wait for recovery after an MSF disconnect event. Zero allows the disconnect to take effect immediately. |
 | `DEVICE_NAME` | host/container `hostname` | Device name reported to QQ (`hostName` / `devName`) |
 | `WAYLAY_HOSTNAME` | `linux-desktop` | Docker Compose container hostname (avoids reporting `waylay`) |
 | `WAYLAY_MAC_ADDRESS` | `02:42:ac:11:00:52` | Pinned container MAC in Docker Compose (preserves quick-login across rebuilds) |
@@ -161,6 +178,10 @@ environment:
 | `ONEBOT_WS_HOST` | `0.0.0.0` | OneBot v11 listen address |
 | `ONEBOT_WS_REVERSE_URLS` | `[]` | JSON array of reverse WS URLs |
 | `ONEBOT_TOKEN` | — | Access token for OneBot v11 auth |
+| `MILKY_HTTP_PORT` | `0` | Milky HTTP, WebSocket and SSE port. Zero disables the adapter. |
+| `MILKY_HOST` | `0.0.0.0` | Milky listen address |
+| `MILKY_TOKEN` | — | Access token for Milky authentication |
+| `MILKY_WEBHOOK_URLS` | `[]` | JSON array of Milky webhook URLs |
 
 ## Supported QQ Versions
 
@@ -342,6 +363,17 @@ Waylay:
 | `mface` | ✅ | — | Market face (sticker) |
 | `markdown` | ✅ | — | Markdown |
 | `music` | — | ✅ | Music share (custom) |
+
+## Milky Protocol
+
+Set `MILKY_HTTP_PORT` to enable the adapter. The supplied Compose file uses port `8082`. With `MILKY_TOKEN` configured, include an `Authorization: Bearer <token>` header when connecting.
+
+| Transport | Endpoint |
+|---|---|
+| HTTP actions | `POST /api/:action` |
+| Server-sent events | `GET /event` |
+| WebSocket events | `ws://host:port/event` |
+| Webhook events | URLs configured in `MILKY_WEBHOOK_URLS` |
 
 ## Acknowledgements
 

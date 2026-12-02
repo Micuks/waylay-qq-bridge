@@ -377,6 +377,9 @@ describe("Official client mode (WAYLAY_MODE=official)", () => {
     const tmpDir = makeTmpAppDir();
     const { calls, session, setServicesReady } = makeMockServices();
     setServicesReady(true); // official QQ already auto-logged in before bootstrap
+    session.getProfileService().getSelfStatus = () => ({
+      status: 10, uin: "3597656306", uid: "u_auto",
+    });
 
     const mockLoginService = {
       getMachineGuid: () => "94103f43659a7790a61467f3a494a611",

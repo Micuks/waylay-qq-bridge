@@ -47,34 +47,21 @@
   <main class="wl-qr-page">
     <div class="wl-card wl-qr-card">
       <div class="wl-card__header">
-        <span><span class="wl-dot wl-dot--live"></span><span data-i18n="qr.header">bridge · :13000/qrcode</span></span>
-        <span class="wl-badge wl-badge--warn" data-status="login-pill" data-i18n="qr.pill.waiting">等待扫码</span>
+        <span data-i18n="qr.header">QQ 登录</span>
+        <span class="wl-badge" data-qr-pill aria-live="polite" data-i18n="qr.status.checking">检查中…</span>
       </div>
       <div class="wl-qr-card__body">
         <div class="wl-qr-frame">
-          <img alt="Login QR code" data-qr-img width="220" height="220"
-               src="/qrcode.png"
-               style="width:220px;height:220px;image-rendering:pixelated;background:var(--wl-bg-2)">
-          <div class="wl-qr-meta__hint" data-qr-empty hidden
-               style="position:absolute;inset:20px;font-family:var(--wl-font-mono);font-size:13px;color:var(--wl-fg-3);text-align:center;width:220px;height:220px;display:flex;align-items:center;justify-content:center;background:var(--wl-bg-2);border:1px dashed var(--wl-rule-strong)">
-            <span><span data-i18n="qr.empty">二维码尚未生成</span><br><br><span data-i18n="qr.empty.sub">等待内核</span></span>
-          </div>
-          <div class="wl-qr-frame__overlay wl-qr-frame__overlay--ok" data-qr-loggedin hidden>
-            <span style="display:inline-flex;align-items:center;gap:6px">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><polyline points="20 6 9 17 4 12"/></svg>
-              <span data-qr-loggedin-label data-i18n="qr.loggedin">已登录</span>
-            </span>
-          </div>
+          <img alt="QQ 登录二维码" data-i18n-attr-alt="qr.imageAlt" data-qr-img width="220" height="220" hidden>
+          <div class="wl-qr-frame__overlay" data-qr-placeholder>—</div>
         </div>
         <div class="wl-qr-meta">
-          <div class="wl-qr-meta__primary" data-i18n="qr.scan">请使用 QQ 手机版扫码登录</div>
-          <div class="wl-small wl-qr-meta__hint" data-i18n-html="qr.hint">或设置 <code>AUTO_LOGIN_QQ</code> 环境变量，重启时跳过扫码。</div>
+          <div class="wl-qr-meta__primary" data-qr-reason hidden></div>
+          <div class="wl-small wl-qr-meta__hint" data-qr-hint role="status"></div>
         </div>
         <div class="wl-qr-foot">
-          <span class="wl-micro" data-qr-status>
-            <span class="wl-dot wl-dot--warn"></span><span data-i18n="qr.status.checking">检查中…</span>
-          </span>
-          <button class="wl-qr-foot__refresh" data-action="refresh-qr" data-i18n="qr.refresh">刷新二维码</button>
+          <span class="wl-micro" data-qr-mode>—</span>
+          <button class="wl-qr-foot__refresh" data-action="refresh-qr" data-i18n="qr.refresh" disabled>刷新二维码</button>
         </div>
       </div>
     </div>
