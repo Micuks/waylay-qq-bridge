@@ -247,8 +247,8 @@ test("a new session outside the recovery cooldown can schedule one login", async
   assert.equal(attempts.length, 2);
 });
 
-test("official auth invalidation drops bridge references and never stops or restarts QQ", async (t) => {
-  const { bridge, attempts } = fixture(t, { mode: "official", autoRelogin: false, msfDisconnectGraceMs: 0 });
+test("desktop auth invalidation drops bridge references and never stops or restarts QQ", async (t) => {
+  const { bridge, attempts } = fixture(t, { mode: "desktop", autoRelogin: false, msfDisconnectGraceMs: 0 });
   const { epoch, listeners, calls } = attach(bridge);
   bridge._handleMsfStatusChange({ status: 2 }, epoch);
   await wait();

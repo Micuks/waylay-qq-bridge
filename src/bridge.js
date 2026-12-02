@@ -91,13 +91,13 @@ function isSecurityKick(data) {
 
 /**
  * Core bridge: initializes NTQQ wrapper.node (standalone) or attaches to the
- * unmodified official Linux QQ client (official mode), manages login/session,
+ * full Linux QQ desktop client (desktop mode), manages login/session,
  * monitors liveness, registers listeners, and handles call/sendPB requests.
  */
 class Bridge {
   constructor(config) {
     this.config = config;
-    this.mode = config.mode === "official" ? "official" : "standalone";
+    this.mode = config.mode === "desktop" ? "desktop" : "standalone";
     this.wrapper = null;
     this.session = null;
     this.startupSession = null;
@@ -126,15 +126,15 @@ class Bridge {
     this._msfDisconnectTimer = null;
     this._livenessTimer = null;
     this._livenessCheckEpoch = null;
-    this._officialLoginPollTimer = null;
-    this._officialAttachTimer = null;
-    this._officialBootstrapTimer = null;
-    this._officialDeadlineTimer = null;
-    this._officialBinding = null;
-    this._officialPartial = null;
-    this._retiredOfficialBinding = null;
-    this._officialSelfProbe = null;
-    this._officialServiceGap = false;
+    this._desktopLoginPollTimer = null;
+    this._desktopAttachTimer = null;
+    this._desktopBootstrapTimer = null;
+    this._desktopDeadlineTimer = null;
+    this._desktopBinding = null;
+    this._desktopPartial = null;
+    this._retiredDesktopBinding = null;
+    this._desktopSelfProbe = null;
+    this._desktopServiceGap = false;
     this._loginAttempt = null;
     this._loginRevision = 0;
     this._persistentLoginService = null;
@@ -265,23 +265,23 @@ class Bridge {
     }
   }
 
-  _cancelOfficialTimers() {
-    clearTimeout(this._officialAttachTimer);
-    clearTimeout(this._officialBootstrapTimer);
-    clearTimeout(this._officialDeadlineTimer);
-    this._officialAttachTimer = null;
-    this._officialBootstrapTimer = null;
-    this._officialDeadlineTimer = null;
+  _cancelDesktopTimers() {
+    clearTimeout(this._desktopAttachTimer);
+    clearTimeout(this._desktopBootstrapTimer);
+    clearTimeout(this._desktopDeadlineTimer);
+    this._desktopAttachTimer = null;
+    this._desktopBootstrapTimer = null;
+    this._desktopDeadlineTimer = null;
   }
 
   // Session boundary. Soft outages keep their other watchdogs and observations.
   _clearWatchdogs() {
-    this._clearSessionTimeout("_officialLoginPollTimer");
+    this._clearSessionTimeout("_desktopLoginPollTimer");
     this._clearSessionTimeout("_sessionInitTimer");
     this._clearTransientWatchdogs();
     this._clearSessionTimeout("_readyRetryTimer");
     this._stopLivenessWatchdog();
-    this._cancelOfficialTimers();
+    this._cancelDesktopTimers();
     this._syncInProgress = false;
     this._offlineReasons.clear();
     this._failedLivenessReaders.clear();
@@ -299,7 +299,7 @@ class Bridge {
     const startup = this.startupSession;
     this.session = null;
     this.startupSession = null;
-    if (this.mode === "official") this._releaseOfficialBinding();
+    if (this.mode === "desktop") this._releaseDesktopBinding();
     runNativeTransition("Session listener cleanup", () => this._detachSessionListeners());
     if (this.mode !== "standalone") return;
     if (session && this.session !== session) {
@@ -329,9 +329,9 @@ class Bridge {
     }
     this._setSessionTimeout("_reloginTimer", this.config.reloginDelayMs ?? 5000, async () => {
       if (this._autoReloginPaused || this.selfInfo.uin) return;
-      if (this.mode === "official" && !this._ownsLoginService(this._loginAttempt, this._readyOfficialLoginService())) {
+      if (this.mode === "desktop" && !this._ownsLoginService(this._loginAttempt, this._readyDesktopLoginService())) {
         this._cancelLoginWork();
-        this._listenForOfficialLogin(() => this._scheduleRecoveryRelogin(reason));
+        this._listenForDesktopLogin(() => this._scheduleRecoveryRelogin(reason));
         return;
       }
       this._lastReloginAt = performance.now();
@@ -376,8 +376,8 @@ class Bridge {
       if (relogin && this._sessionEpoch === epoch) this._scheduleRecoveryRelogin(
         reason === "msf_auth_invalid" ? "Auto-relogin after MSF auth error" : "Auto-relogin after kick");
     };
-    if (this.mode === "official" && (reason === "kicked_offline" || reason === "msf_auth_invalid")) {
-      this._listenForOfficialLogin(schedule);
+    if (this.mode === "desktop" && (reason === "kicked_offline" || reason === "msf_auth_invalid")) {
+      this._listenForDesktopLogin(schedule);
     } else schedule();
   }
 
@@ -481,7 +481,7 @@ class Bridge {
     let msfStatus = null;
     try {
       if (this._attachedSession) {
-        const ready = this.mode === "official" ? this._checkOfficialSession() : this._checkStandaloneServices();
+        const ready = this.mode === "desktop" ? this._checkDesktopSession() : this._checkStandaloneServices();
         if (!ready) throw new Error("unavailable");
         passed.add(reader);
         checked = true;
@@ -638,8 +638,8 @@ class Bridge {
   // --- Initialization ---
 
   async init() {
-    if (this.mode === "official") {
-      return this._initOfficialMode();
+    if (this.mode === "desktop") {
+      return this._initDesktopMode();
     }
     return this._initStandaloneMode();
   }
@@ -650,13 +650,13 @@ class Bridge {
   }
 
   _cancelLoginWork() {
-    this._clearSessionTimeout("_officialLoginPollTimer");
+    this._clearSessionTimeout("_desktopLoginPollTimer");
     const attempt = this._loginAttempt;
     ++this._loginRevision;
     this._loginAttempt = null; // Retire callbacks before calling back into native code.
     clearTimeout(this._loginTimer);
     this._loginTimer = null;
-    this._cancelOfficialTimers();
+    this._cancelDesktopTimers();
     if (!attempt) return;
     if (this._persistentLoginService === attempt.service) this._closedLoginEpoch = attempt.epoch;
     attempt.finishQR?.(false);
@@ -676,13 +676,13 @@ class Bridge {
 
   _qrService() {
     if (!this._canStartLogin()) return null;
-    const service = this.mode === "official" ? this._readyOfficialLoginService() : this.loginService;
+    const service = this.mode === "desktop" ? this._readyDesktopLoginService() : this.loginService;
     return typeof service?.getQRCodePicture === "function" ? service : null;
   }
 
   _ownsLoginService(attempt, service) {
     return Boolean(attempt && service && (attempt.service === service ||
-      (this.mode === "official" && this._stableOfficialLoginHandle === false)));
+      (this.mode === "desktop" && this._stableDesktopLoginHandle === false)));
   }
 
   canRequestQRCode() {
@@ -698,8 +698,8 @@ class Bridge {
     return attempt?.qrImage && this._ownsLoginService(attempt, this._qrService()) ? attempt.qrImage : null;
   }
 
-  _registerLoginListener(manual = false, phase = "waiting", service = this.mode === "official"
-    ? this._readyOfficialLoginService() : this.loginService) {
+  _registerLoginListener(manual = false, phase = "waiting", service = this.mode === "desktop"
+    ? this._readyDesktopLoginService() : this.loginService) {
     if (!service) throw new Error("Login service unavailable");
     const epoch = this._sessionEpoch;
     const revision = this._loginRevision;
@@ -713,15 +713,15 @@ class Bridge {
     const current = () => this._loginAttempt === attempt;
     const allowQR = () => current() && this._ownsLoginService(attempt, this._qrService()) &&
       (!this._autoReloginPaused || manual) &&
-      (attempt.phase === "qr" || (this.mode === "official" && attempt.phase === "waiting"));
+      (attempt.phase === "qr" || (this.mode === "desktop" && attempt.phase === "waiting"));
     const acceptedIdentity = (data) => {
       if (!current() || attempt.phase === "accepting" ||
           (this._autoReloginPaused && !(manual && attempt.qrImage))) return null;
-      if (this.mode === "official" && !this._ownsLoginService(attempt, this._readyOfficialLoginService())) return null;
+      if (this.mode === "desktop" && !this._ownsLoginService(attempt, this._readyDesktopLoginService())) return null;
       const identity = loginIdentity(data);
       if (!identity.uin || !identity.uid) return null;
       if (attempt.phase === "quick" && attempt.uin !== identity.uin &&
-          (this.mode !== "official" || attempt.explicitQuick)) return null;
+          (this.mode !== "desktop" || attempt.explicitQuick)) return null;
       if (identity.uin === this._sessionIdentity?.uin && identity.uid === this._sessionIdentity?.uid) return null;
       return identity;
     };
@@ -758,15 +758,15 @@ class Bridge {
       },
       onLogoutSucceed: () => {
         if (!current() || !this._sessionIdentity) return;
-        // Official Linux QQ emits onLogoutSucceed right after onQRCodeLoginSucceed
+        // Desktop Linux QQ emits onLogoutSucceed right after onQRCodeLoginSucceed
         // while closing the login-window context before bringing up the main session.
-        // Only treat it as a sign-out once an official session is actually attached.
-        if (this.mode === "official" && !this.session) {
-          console.log("[bridge] Ignoring pre-attach onLogoutSucceed during official QQ login handoff");
+        // Only treat it as a sign-out once a desktop session is actually attached.
+        if (this.mode === "desktop" && !this.session) {
+          console.log("[bridge] Ignoring pre-attach onLogoutSucceed during desktop QQ login handoff");
           return;
         }
         this._invalidateSession("logged_out", "QQ reported logout", { relogin: false });
-        this._listenForOfficialLogin();
+        this._listenForDesktopLogin();
       },
       onLoginFailed: () => {
         if (!current()) return;
@@ -832,7 +832,7 @@ class Bridge {
     this._discardQRCode();
     attempt.finishQR?.(false);
     this._teardownDeadSession();
-    this._officialPartial = null;
+    this._desktopPartial = null;
     if (epoch !== this._sessionEpoch || this._loginAttempt !== attempt) return false;
     this._autoReloginPaused = false;
     this.selfInfo = { ...identity };
@@ -847,8 +847,8 @@ class Bridge {
       return false;
     }
     if (epoch !== this._sessionEpoch) return false;
-    if (this.mode === "official") {
-      if (!candidate || !this._bindOfficialSession(epoch, candidate)) this._attachOfficialSession(epoch);
+    if (this.mode === "desktop") {
+      if (!candidate || !this._bindDesktopSession(epoch, candidate)) this._attachDesktopSession(epoch);
     } else {
       this._initSession(identity.uin, identity.uid, epoch).catch((error) => {
         if (epoch === this._sessionEpoch) this._invalidateSession("session_init_failed", error.message, { relogin: false });
@@ -857,17 +857,17 @@ class Bridge {
     return true;
   }
 
-  async _initOfficialMode() {
+  async _initDesktopMode() {
     this.wrapper = this.config.wrapper || require(path.join(this.appDir, "wrapper.node"));
     this.profile = resolveProfile(this.packageJSON.version, this.wrapper);
-    const pollMs = Math.max(1, this.config.officialPollIntervalMs ?? 250);
-    const deadline = Date.now() + (this.config.officialReadyTimeoutMs ?? 30000);
+    const pollMs = Math.max(1, this.config.desktopPollIntervalMs ?? 250);
+    const deadline = Date.now() + (this.config.desktopReadyTimeoutMs ?? 30000);
     let attempt;
     // Register only on a usable login service belonging to QQ. Its presence
-    // alone can precede its initialization in the official launcher.
+    // alone can precede its initialization in the desktop launcher.
     do {
       try {
-        const service = this._readyOfficialLoginService();
+        const service = this._readyDesktopLoginService();
         if (service) {
           attempt = this._registerLoginListener(false, "waiting", service);
           break;
@@ -877,27 +877,27 @@ class Bridge {
       if (Date.now() >= deadline) break;
       await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, deadline - Date.now())));
     } while (true);
-    if (!attempt) throw new Error("Timed out waiting for official QQ login service to initialize");
-    console.log("[bridge] Observing official QQ login service");
+    if (!attempt) throw new Error("Timed out waiting for desktop QQ login service to initialize");
+    console.log("[bridge] Observing desktop QQ login service");
     if (attempt === this._loginAttempt && attempt.phase === "waiting") {
-      this._officialBootstrapTimer = setTimeout(() => this._bootstrapOfficial(attempt),
-        this.config.officialBootstrapDelayMs ?? 3000);
-      this._officialBootstrapTimer.unref?.();
+      this._desktopBootstrapTimer = setTimeout(() => this._bootstrapDesktop(attempt),
+        this.config.desktopBootstrapDelayMs ?? 3000);
+      this._desktopBootstrapTimer.unref?.();
     }
   }
 
-  _readyOfficialLoginService() {
+  _readyDesktopLoginService() {
     try {
       const singleton = this.wrapper?.NodeIKernelLoginService;
       let service = singleton?.get?.();
       if (typeof service?.addKernelLoginListener !== "function" || service.isNull?.() === true) return null;
-      if (this._persistentLoginService && this._stableOfficialLoginHandle === false &&
+      if (this._persistentLoginService && this._stableDesktopLoginHandle === false &&
           this._persistentLoginService.isNull?.() !== true) {
         // The same add-only native service can be wrapped in a new JS object
         // on every get(). Reuse the facade on which our relay was installed.
         service = this._persistentLoginService;
       } else if (this.loginService !== service) {
-        this._stableOfficialLoginHandle = singleton.get() === service;
+        this._stableDesktopLoginHandle = singleton.get() === service;
       }
       let guid;
       try { guid = service.getMachineGuid?.(); } catch {}
@@ -906,24 +906,24 @@ class Bridge {
     } catch { return null; }
   }
 
-  _listenForOfficialLogin(onReady) {
-    if (this.mode !== "official" || this._autoReloginPaused) return;
+  _listenForDesktopLogin(onReady) {
+    if (this.mode !== "desktop" || this._autoReloginPaused) return;
     const epoch = this._sessionEpoch;
-    const pollMs = Math.max(1, this.config.officialPollIntervalMs ?? 250);
+    const pollMs = Math.max(1, this.config.desktopPollIntervalMs ?? 250);
     let attempt = this._loginAttempt;
     if (!attempt) {
-      const service = this._readyOfficialLoginService();
+      const service = this._readyDesktopLoginService();
       if (service) {
         try { attempt = this._registerLoginListener(false, "passive", service); }
-        catch (error) { console.warn("[bridge] Unable to observe official QQ login:", error.message); }
+        catch (error) { console.warn("[bridge] Unable to observe desktop QQ login:", error.message); }
       }
       if (this._sessionEpoch !== epoch || this._autoReloginPaused) return;
       if (!attempt && !this._loginAttempt) {
         this.loginService = null;
         // QQ can replace its login singleton during logout or recovery.
         // Subscribe when it returns, even with automatic login disabled.
-        if (!this._officialLoginPollTimer) this._setSessionTimeout("_officialLoginPollTimer", pollMs,
-          () => this._listenForOfficialLogin(onReady));
+        if (!this._desktopLoginPollTimer) this._setSessionTimeout("_desktopLoginPollTimer", pollMs,
+          () => this._listenForDesktopLogin(onReady));
         return;
       }
     }
@@ -933,18 +933,18 @@ class Bridge {
     const checkInterval = Math.max(pollMs, 1000);
     const check = () => {
       if (!observing()) return;
-      if (this._ownsLoginService(attempt, this._readyOfficialLoginService())) {
-        this._setSessionTimeout("_officialLoginPollTimer", checkInterval, check);
+      if (this._ownsLoginService(attempt, this._readyDesktopLoginService())) {
+        this._setSessionTimeout("_desktopLoginPollTimer", checkInterval, check);
       } else {
         this._cancelPendingRelogin();
         this._cancelLoginWork();
-        this._listenForOfficialLogin(onReady);
+        this._listenForDesktopLogin(onReady);
       }
     };
-    if (observing()) this._setSessionTimeout("_officialLoginPollTimer", checkInterval, check);
+    if (observing()) this._setSessionTimeout("_desktopLoginPollTimer", checkInterval, check);
   }
 
-  _getOfficialSessionSingleton() {
+  _getDesktopSessionSingleton() {
     const Class = this.wrapper?.NodeIQQNTWrapperSession;
     try {
       if (typeof Class?.getNTWrapperSession === "function") {
@@ -954,8 +954,8 @@ class Bridge {
     } catch { return null; }
   }
 
-  _officialCandidate() {
-    const session = this._getOfficialSessionSingleton();
+  _desktopCandidate() {
+    const session = this._getDesktopSessionSingleton();
     try {
       const msg = session?.getMsgService?.();
       const profile = session?.getProfileService?.();
@@ -964,32 +964,32 @@ class Bridge {
       return {
         session, profile, msg,
         stableMsg: msg === session.getMsgService(),
-        stableSession: session === this._getOfficialSessionSingleton(),
+        stableSession: session === this._getDesktopSessionSingleton(),
       };
     } catch { return null; }
   }
 
-  _sameOfficialCandidate(a, b) {
+  _sameDesktopCandidate(a, b) {
     // Native versions can return new JS wrappers for an unchanged service.
     return Boolean(a && b && (!a.stableSession || a.session === b.session) &&
       (!a.stableMsg || a.msg === b.msg));
   }
 
-  _releaseOfficialBinding() {
-    const active = this._officialBinding;
+  _releaseDesktopBinding() {
+    const active = this._desktopBinding;
     if (active) {
-      this._retiredOfficialBinding = {
+      this._retiredDesktopBinding = {
         session: active.stableSession ? new WeakRef(active.session) : null,
         msg: active.stableMsg ? new WeakRef(active.msg) : null,
         uin: active.uin, uid: active.uid,
       };
     }
-    this._officialBinding = null;
-    this._officialPartial = null;
-    this._officialSelfProbe = null;
+    this._desktopBinding = null;
+    this._desktopPartial = null;
+    this._desktopSelfProbe = null;
   }
 
-  async _readOfficialSelf(profile, current) {
+  async _readDesktopSelf(profile, current) {
     const raw = await profile.getSelfStatus?.();
     if (!current()) return null;
     const data = raw?.statusInfo || raw?.selfStatusInfo || raw?.selfStatus || raw;
@@ -1008,61 +1008,61 @@ class Bridge {
     return { ...identity, status, connected };
   }
 
-  _bindOfficialSession(epoch, candidate) {
+  _bindDesktopSession(epoch, candidate) {
     if (epoch !== this._sessionEpoch || !candidate) return false;
-    if (this._officialPartial && !this._sameOfficialCandidate(this._officialPartial, candidate)) {
+    if (this._desktopPartial && !this._sameDesktopCandidate(this._desktopPartial, candidate)) {
       this._detachSessionListeners();
     }
-    const previous = this._officialBinding;
-    this._officialPartial = candidate;
+    const previous = this._desktopBinding;
+    this._desktopPartial = candidate;
     this.session = candidate.session;
-    this._officialBinding = { ...candidate, uin: this._sessionIdentity.uin, uid: this._sessionIdentity.uid };
-    this._officialServiceGap = false;
-    if (this._onSessionReady(epoch, { officialManaged: true })) {
-      this._officialPartial = null;
+    this._desktopBinding = { ...candidate, uin: this._sessionIdentity.uin, uid: this._sessionIdentity.uid };
+    this._desktopServiceGap = false;
+    if (this._onSessionReady(epoch, { desktopManaged: true })) {
+      this._desktopPartial = null;
       return true;
     }
-    if (epoch === this._sessionEpoch) this._officialBinding = previous;
+    if (epoch === this._sessionEpoch) this._desktopBinding = previous;
     return false;
   }
 
-  _bootstrapOfficial(attempt, passive = false) {
+  _bootstrapDesktop(attempt, passive = false) {
     if (attempt !== this._loginAttempt || attempt.phase !== (passive ? "passive" : "waiting") ||
         this._autoReloginPaused) return;
-    if (passive || this._officialCandidate()) {
+    if (passive || this._desktopCandidate()) {
       // A populated singleton may still belong to an earlier account. Wait
       // for its authenticated self, or for QQ's regular login notification.
-      this._attachOfficialSession(this._sessionEpoch, attempt, passive);
+      this._attachDesktopSession(this._sessionEpoch, attempt, passive);
     } else {
-      this._attemptLogin("Official mode initial login");
+      this._attemptLogin("Desktop mode initial login");
     }
   }
 
-  _attachOfficialSession(epoch, discovery = null, passive = false) {
-    this._cancelOfficialTimers();
+  _attachDesktopSession(epoch, discovery = null, passive = false) {
+    this._cancelDesktopTimers();
     const attempt = this._loginAttempt;
     let expired = false;
     const current = () => !expired && this._sessionEpoch === epoch && this._loginAttempt === attempt &&
       (!discovery || (!this._autoReloginPaused && attempt.phase === (passive ? "passive" : "waiting")));
-    const pollMs = Math.max(1, this.config.officialPollIntervalMs ?? 250);
+    const pollMs = Math.max(1, this.config.desktopPollIntervalMs ?? 250);
     const retry = () => {
       if (!current()) return;
-      this._officialAttachTimer = setTimeout(poll, pollMs);
-      this._officialAttachTimer.unref?.();
+      this._desktopAttachTimer = setTimeout(poll, pollMs);
+      this._desktopAttachTimer.unref?.();
     };
     const poll = async () => {
       if (!current()) return;
-      const candidate = this._officialCandidate();
+      const candidate = this._desktopCandidate();
       if (!candidate) {
-        this._officialServiceGap = true;
+        this._desktopServiceGap = true;
         retry();
         return;
       }
       let self;
-      try { self = await this._readOfficialSelf(candidate.profile, current); } catch {}
+      try { self = await this._readDesktopSelf(candidate.profile, current); } catch {}
       if (!current()) return;
-      const latest = this._officialCandidate();
-      if (!this._sameOfficialCandidate(candidate, latest)) return retry();
+      const latest = this._desktopCandidate();
+      if (!this._sameDesktopCandidate(candidate, latest)) return retry();
       if (discovery) {
         const expected = attempt.expectedSelf;
         if (self?.connected && self.uin && self.uid &&
@@ -1076,81 +1076,81 @@ class Bridge {
         const disagrees = self?.connected === false || (self?.uin && self.uin !== expected.uin) ||
           (self?.uid && self.uid !== expected.uid);
         const verified = self?.connected && (self.uin === expected.uin || self.uid === expected.uid);
-        const old = this._retiredOfficialBinding;
-        const reused = old && !this._officialServiceGap && (!old.session || old.session.deref() === latest.session) &&
+        const old = this._retiredDesktopBinding;
+        const reused = old && !this._desktopServiceGap && (!old.session || old.session.deref() === latest.session) &&
           (!old.msg || old.msg.deref() === latest.msg);
         const sameAccount = old?.uin === expected.uin && old.uid === expected.uid;
         // An observed login may precede the old account's services disappearing.
-        if (!disagrees && (verified || !reused || sameAccount) && this._bindOfficialSession(epoch, latest)) {
-          this._cancelOfficialTimers();
+        if (!disagrees && (verified || !reused || sameAccount) && this._bindDesktopSession(epoch, latest)) {
+          this._cancelDesktopTimers();
           return;
         }
       }
       retry();
     };
-    this._officialDeadlineTimer = setTimeout(() => {
+    this._desktopDeadlineTimer = setTimeout(() => {
       if (!current()) return;
       expired = true;
       if (discovery) {
-        this._cancelOfficialTimers();
+        this._cancelDesktopTimers();
         if (passive) return; // Continue listening for a new native login.
         // With active services and no identity proof, offer a user-confirmed
         // login instead of selecting a user from the local account history.
         attempt.phase = "qr";
-        this.offlineReason = "official_identity_unavailable";
+        this.offlineReason = "desktop_identity_unavailable";
         this._requestLoginQR(attempt);
       } else {
         const expected = this._sessionIdentity;
-        this._invalidateSession("official_attach_timeout", "Official QQ services did not become ready", { relogin: false });
-        this._observeOfficialSession(expected);
+        this._invalidateSession("desktop_attach_timeout", "Desktop QQ services did not become ready", { relogin: false });
+        this._observeDesktopSession(expected);
       }
-    }, this.config.officialReadyTimeoutMs ?? 30000);
-    this._officialDeadlineTimer.unref?.();
+    }, this.config.desktopReadyTimeoutMs ?? 30000);
+    this._desktopDeadlineTimer.unref?.();
     poll();
   }
 
-  _checkOfficialSession() {
-    const current = this._officialCandidate();
+  _checkDesktopSession() {
+    const current = this._desktopCandidate();
     if (!current) {
-      this._officialServiceGap = true;
+      this._desktopServiceGap = true;
       return false;
     }
-    if (this._officialServiceGap || !this._sameOfficialCandidate(this._officialBinding, current) ||
+    if (this._desktopServiceGap || !this._sameDesktopCandidate(this._desktopBinding, current) ||
         !this._sessionListenersMatch(current.session)) {
-      this._rediscoverOfficialSession();
+      this._rediscoverDesktopSession();
       return false;
     }
     // QQ may switch accounts on the very same native objects. Only accept
     // a self-status result that still belongs to this session and probe.
     const epoch = this._sessionEpoch;
-    const active = this._officialSelfProbe;
+    const active = this._desktopSelfProbe;
     if (typeof current.profile.getSelfStatus === "function" && (!active || active.deadline <= Date.now())) {
-      const probe = { deadline: Date.now() + (this.config.officialReadyTimeoutMs ?? 30000) };
-      this._officialSelfProbe = probe;
-      const valid = () => this._officialSelfProbe === probe && this._sessionEpoch === epoch;
-      this._readOfficialSelf(current.profile, valid).then((self) => {
+      const probe = { deadline: Date.now() + (this.config.desktopReadyTimeoutMs ?? 30000) };
+      this._desktopSelfProbe = probe;
+      const valid = () => this._desktopSelfProbe === probe && this._sessionEpoch === epoch;
+      this._readDesktopSelf(current.profile, valid).then((self) => {
         const expected = this._sessionIdentity;
-        if (!valid() || !self || !expected || !this._sameOfficialCandidate(current, this._officialCandidate())) return;
+        if (!valid() || !self || !expected || !this._sameDesktopCandidate(current, this._desktopCandidate())) return;
         const differs = (self.uin && self.uin !== expected.uin) || (self.uid && self.uid !== expected.uid);
-        if (differs && self.connected) this._rediscoverOfficialSession();
+        if (differs && self.connected) this._rediscoverDesktopSession();
         else if (!differs && (self.uin === expected.uin || self.uid === expected.uid) &&
             (self.status === 20 || self.connected)) this._handleSelfStatusChanged(self);
       }).catch(() => {}).finally(() => {
-        if (valid()) this._officialSelfProbe = null;
+        if (valid()) this._desktopSelfProbe = null;
       });
     }
     return true;
   }
 
-  _rediscoverOfficialSession() {
-    this._invalidateSession("official_session_changed", "Official QQ changed its session or account", { relogin: false });
-    this._observeOfficialSession();
+  _rediscoverDesktopSession() {
+    this._invalidateSession("desktop_session_changed", "Desktop QQ changed its session or account", { relogin: false });
+    this._observeDesktopSession();
   }
 
-  _observeOfficialSession(expectedSelf) {
-    this._listenForOfficialLogin((attempt) => {
+  _observeDesktopSession(expectedSelf) {
+    this._listenForDesktopLogin((attempt) => {
       attempt.expectedSelf = expectedSelf;
-      this._bootstrapOfficial(attempt, true);
+      this._bootstrapDesktop(attempt, true);
     });
   }
 
@@ -1442,7 +1442,7 @@ class Bridge {
     return this._sessionListenersMatch(this.session) || Boolean(this._sessionListeners?.attach());
   }
 
-  _onSessionReady(epoch = this._sessionEpoch, { officialManaged = this.mode === "official" } = {}) {
+  _onSessionReady(epoch = this._sessionEpoch, { desktopManaged = this.mode === "desktop" } = {}) {
     const session = this.session;
     if (epoch !== this._sessionEpoch || !this.selfInfo.uin || !session) return false;
     if (this._attachedSession === session) return true;
@@ -1452,7 +1452,7 @@ class Bridge {
       this._sessionListeners.session = session;
     }
     if (!this._sessionListeners.attach()) {
-      if (!officialManaged && epoch === this._sessionEpoch && !this._readyRetryTimer) {
+      if (!desktopManaged && epoch === this._sessionEpoch && !this._readyRetryTimer) {
         this._setSessionTimeout("_readyRetryTimer", 500, () => this._onSessionReady(epoch));
       }
       return false;
@@ -1464,7 +1464,7 @@ class Bridge {
     this.sessionReady = true;
     this.offlineReason = "";
 
-    if (!officialManaged) {
+    if (!desktopManaged) {
       runNativeTransition("Session online", () => session.onLine?.(true));
       if (epoch !== this._sessionEpoch) return false;
       runNativeTransition("Session foreground", () => session.switchToFront?.());
@@ -1581,7 +1581,7 @@ class Bridge {
 
   requestQuickLogin(value) {
     const uin = loginIdentity({ uin: value }).uin;
-    const service = this.mode === "official" ? this._readyOfficialLoginService() : this.loginService;
+    const service = this.mode === "desktop" ? this._readyDesktopLoginService() : this.loginService;
     if (!uin || this._autoReloginPaused || !this._canStartLogin() ||
         typeof service?.quickLoginWithUin !== "function") {
       throw new Error("Quick login unavailable");

@@ -45,11 +45,11 @@ Bot Framework (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node �
 | `WAYLAY_MODE` | Login and session ownership |
 |---|---|
 | `standalone` (default) | Waylay loads the kernel, initializes the engine and session, and manages the connection and its cleanup. |
-| `official` | The original QQ application entry runs under Xvfb. QQ manages its engine, session, and ticket refresh. Waylay attaches listeners after it can identify the current account and the message, buddy, group, and profile services are ready. If the account cannot be identified, the console offers a QR login for confirmation. |
+| `desktop` | The full Linux QQ desktop app runs under Xvfb. QQ manages its engine, session, and ticket refresh. Waylay attaches listeners after it can identify the current account and the message, buddy, group, and profile services are ready. If the account cannot be identified, the console offers a QR login for confirmation. |
 
-Both modes support QR login, quick login, and session monitoring. With the supplied Compose file, set `WAYLAY_MODE=official` in `.env` and run `docker compose up -d`. When starting Electron directly, `--mode=official` overrides the environment setting. The dashboard and `GET /api/status` show the active mode.
+Both modes support QR login, quick login, and session monitoring. With the supplied Compose file, set `WAYLAY_MODE=desktop` in `.env` and run `docker compose up -d`. When starting Electron directly, `--mode=desktop` overrides the environment setting. The dashboard and `GET /api/status` show the active mode.
 
-After a routine disconnect, official mode can observe QQ's own login and reattach even with `AUTO_RELOGIN=false`. A security kick pauses recovery until the user requests a fresh QR code and completes login.
+After a routine disconnect, desktop mode can observe QQ's own login and reattach even with `AUTO_RELOGIN=false`. A security kick pauses recovery until the user requests a fresh QR code and completes login.
 
 ## Web Console
 
@@ -162,7 +162,7 @@ environment:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `WAYLAY_MODE` | `standalone` | `standalone` initializes the kernel in Waylay. `official` attaches to a session managed by the QQ client. |
+| `WAYLAY_MODE` | `standalone` | `standalone` initializes the kernel in Waylay. `desktop` attaches to a session managed by the QQ desktop client. |
 | `BRIDGE_PORT` | `13000` | Bridge WS/HTTP server port |
 | `BRIDGE_HOST` | `0.0.0.0` | Listen address |
 | `AUTO_LOGIN_QQ` | — | QQ number for quick login |

@@ -47,7 +47,7 @@ function request(srv, url, { accept = "*/*", body } = {}) {
 
 test("status separates authenticated identity, usable session, offline reason and probe observations", async () => {
   const bridge = {
-    mode: "official", config: { livenessCheckIntervalMs: 0 },
+    mode: "desktop", config: { livenessCheckIntervalMs: 0 },
     selfInfo: { uin: 123n, nickName: "example" }, sessionReady: false,
     isOnline() { return this.sessionReady; },
     _liveness: { msfStatus: 0, lastCheckAt: 42, lastOkAt: 0, consecutiveFailures: 1, lastError: "offline" },
@@ -55,7 +55,7 @@ test("status separates authenticated identity, usable session, offline reason an
   const srv = server(bridge);
   async function status() { return JSON.parse((await request(srv, "/api/status")).data); }
   const pending = await status();
-  assert.equal(pending.mode, "official");
+  assert.equal(pending.mode, "desktop");
   assert.equal(pending.logged_in, true);
   assert.equal(pending.uin, "123");
   assert.equal(pending.session_ready, false);
@@ -203,10 +203,10 @@ test("dashboard localizes current status on language switch and clears stale val
   const ui = browser("index");
   const row = (name) => ui.nodes.get(`[data-status='${name}']`).textContent;
   await ui.reply("/api/status", {
-    mode: "official", logged_in: true, session_ready: false, uin: "123",
+    mode: "desktop", logged_in: true, session_ready: false, uin: "123",
     liveness: { enabled: false, msf_status: null, last_ok_at: 0, consecutive_failures: 0 },
   });
-  assert.equal(row("mode"), "Official QQ client");
+  assert.equal(row("mode"), "Desktop");
   assert.equal(row("login"), "Signed in · 123");
   assert.equal(row("session_ready"), "Preparing session");
   assert.equal(row("last_ok_at"), "—");
@@ -227,7 +227,7 @@ test("manual refresh retires the old image, ignores a superseded poll, and disab
   const ui = browser("qrcode");
   const get = (name) => ui.nodes.get(`[data-qr-${name}]`);
   const button = ui.nodes.get("[data-action='refresh-qr']");
-  const waiting = { mode: "official", logged_in: false, session_ready: false,
+  const waiting = { mode: "desktop", logged_in: false, session_ready: false,
     qrcode_refreshable: true, qrcode_available: true, offline_reason: "security_kick" };
   await ui.reply("/api/status", waiting);
   await ui.reply("/qrcode.png", "old");

@@ -36,7 +36,7 @@ async function launch(t, args, manifest) {
     if (id === path.join(dir, "src/mode.js")) return { resolveMode };
     if (id === path.join(dir, "src/index.js")) {
       return { start(boot) {
-        if (boot.mode === "official") assert.equal(boot.qqResourceAppDir, dir);
+        if (boot.mode === "desktop") assert.equal(boot.qqResourceAppDir, dir);
         events.push("bridge " + boot.mode);
       } };
     }
@@ -51,16 +51,16 @@ async function launch(t, args, manifest) {
   return { events, errors };
 }
 
-test("official QQ's original main loads before Electron ready and the bridge starts once", async (t) => {
-  const { events, errors } = await launch(t, ["--mode=standalone", "--mode=OFFICIAL"], { _originalMain: "./launcher.js" });
+test("desktop QQ's original main loads before Electron ready and the bridge starts once", async (t) => {
+  const { events, errors } = await launch(t, ["--mode=standalone", "--mode=DESKTOP"], { _originalMain: "./launcher.js" });
   assert.deepEqual(errors, []);
-  assert.deepEqual(events, ["original", "ready", "bridge official"]);
+  assert.deepEqual(events, ["original", "ready", "bridge desktop"]);
 });
 
-test("standalone skips the original main and invalid official configuration fails visibly", async (t) => {
+test("standalone skips the original main and invalid desktop configuration fails visibly", async (t) => {
   assert.deepEqual((await launch(t, [], {})).events, ["ready", "bridge standalone"]);
   for (const manifest of [{}, { _originalMain: "./entry.js" }, { _originalMain: "./missing.js" }]) {
-    const { events, errors } = await launch(t, ["--mode=official"], manifest);
+    const { events, errors } = await launch(t, ["--mode=desktop"], manifest);
     assert.deepEqual(events, ["exit 1"]);
     assert.match(errors[0], /startup failed/);
   }
@@ -68,6 +68,6 @@ test("standalone skips the original main and invalid official configuration fail
 
 test("Electron and the bridge use one normalized mode with final CLI override", () => {
   assert.equal(resolveMode([], {}), "standalone");
-  assert.equal(resolveMode([], { WAYLAY_MODE: " Official " }), "official");
-  assert.equal(resolveMode(["--mode=official", "--mode=other"], { WAYLAY_MODE: "official" }), "standalone");
+  assert.equal(resolveMode([], { WAYLAY_MODE: " Desktop " }), "desktop");
+  assert.equal(resolveMode(["--mode=desktop", "--mode=other"], { WAYLAY_MODE: "desktop" }), "standalone");
 });

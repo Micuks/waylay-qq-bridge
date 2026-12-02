@@ -6,7 +6,7 @@
 
 ### 新增
 
-- 新增 `WAYLAY_MODE=official`。同一镜像可在 Xvfb 中运行官方 Linux QQ 的原始应用，由 QQ 管理引擎、会话及票据刷新。Waylay 等待当前账号和内核服务就绪后接入。默认的 `standalone` 模式和两种模式的 OneBot v11、Milky、扫码及状态接口保持兼容。
+- 新增 `WAYLAY_MODE=desktop`。同一镜像可在 Xvfb 中运行完整 Linux QQ 桌面客户端，由 QQ 管理引擎、会话及票据刷新。Waylay 等待当前账号和内核服务就绪后接入。默认的 `standalone` 模式和两种模式的 OneBot v11、Milky、扫码及状态接口保持兼容。
 - 增加本地会话检测。默认每 30 秒读取可用的内核和 MSF 服务，连续失败 2 次标记 `liveness_probe_failed`。用 `LIVENESS_CHECK_INTERVAL_MS` 调整间隔或设为 `0` 关闭定时检测，用 `LIVENESS_FAIL_THRESHOLD` 调整阈值。
 - MSF 断开事件支持恢复宽限期，`MSF_DISCONNECT_GRACE_MS` 默认 60000 毫秒。持续断开时标记 `msf_disconnected`。各项离线原因均得到对应的恢复信号后，会话恢复就绪。
 - `/api/status` 增加运行模式、MSF 状态、最近检测结果及成功时间、连续失败次数与错误详情。中英文控制台分别显示账号登录状态和会话可用性，也会显示离线原因。二维码页面只展示本轮登录的有效图片，并保留手动刷新入口。
@@ -16,7 +16,7 @@
 - `standalone` 模式在 MSF 返回 `-10003 / -10004` 或收到踢线通知时清理失效会话和待执行的操作。普通踢线和鉴权失效按冷却期尝试重新登录，安全踢线暂停自动重登，等待手动登录确认。
 - 60 秒内连续 3 次 `-10001` 会标记 `msf_auth_invalid`。成功接收消息或完成同步会重置该计数。
 - 忽略失效会话迟到的回调和过期二维码。切换账号后，新会话接收自己的事件和适配器数据。
-- 官方 QQ 在普通踢线后自行登录或更换登录服务时，Waylay 会恢复监听并重新接入。关闭自动重登也可接收 QQ 自身的登录通知。
+- `desktop` 模式下 QQ 桌面客户端在普通踢线后自行登录或更换登录服务时，Waylay 会恢复监听并重新接入。关闭自动重登也可接收 QQ 自身的登录通知。
 - 修复裸机安装服务启动 Xvfb 和查找 Waylay 安装目录的问题。独立模式登录后若在两分钟内未完成内核会话初始化，会释放失效会话并恢复手动扫码入口。
 - 对齐 `standalone` 模式中 `initWithDeskTopConfig` / `loginService.initConfig` 的 `platVer`（统一为 `os.release()`），并补充 `engine.readyToShow()` 与 `onUserOnlineResult` 异常日志。
 

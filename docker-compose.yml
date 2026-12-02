@@ -22,7 +22,7 @@ services:
     environment:
       # Runtime mode:
       #   - standalone (default): lightweight direct wrapper.node (~150MB RAM)
-      #   - official: runs unmodified official Linux QQ inside Xvfb and attaches
+      #   - desktop: runs the full Linux QQ desktop app inside Xvfb and attaches
       #     Waylay to the live singletons
       - WAYLAY_MODE=${WAYLAY_MODE:-standalone}
       - BRIDGE_PORT=13000

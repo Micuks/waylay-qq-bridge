@@ -273,7 +273,7 @@ describe("Active liveness watchdog and /api/status telemetry", () => {
     const tmpDir = makeTmpAppDir();
     const { session } = makeMockServices();
     const bridge = new Bridge({
-      mode: "official",
+      mode: "desktop",
       qqResourceAppDir: tmpDir,
       qrcodePath: path.join(tmpDir, "qr.png"),
       livenessCheckIntervalMs: 0,
@@ -296,18 +296,18 @@ describe("Active liveness watchdog and /api/status telemetry", () => {
     srv._handleStatus({}, { writeHead() {}, end(s) { body = s; } });
     const parsed = JSON.parse(body);
 
-    assert.equal(parsed.mode, "official");
+    assert.equal(parsed.mode, "desktop");
     assert.equal(parsed.liveness.msf_status, 1);
     assert.equal(parsed.liveness.consecutive_failures, 0);
     assert.ok(parsed.liveness.last_ok_at > 0);
   });
 });
 
-describe("Official client mode (WAYLAY_MODE=official)", () => {
-  test("attaches to official QQ singletons after login without calling session.init or onLine", async (t) => {
+describe("Desktop client mode (WAYLAY_MODE=desktop)", () => {
+  test("attaches to desktop QQ singletons after login without calling session.init or onLine", async (t) => {
     const tmpDir = makeTmpAppDir();
     const { calls, session, setServicesReady } = makeMockServices();
-    setServicesReady(false); // pre-login state, just like official QQ before login
+    setServicesReady(false); // pre-login state, just like desktop QQ before login
 
     let loginListener = null;
     let qrRequested = 0;
@@ -321,17 +321,17 @@ describe("Official client mode (WAYLAY_MODE=official)", () => {
     const mockWrapper = {
       NodeIKernelLoginService: { get: () => mockLoginService },
       NodeIQQNTWrapperSession: { getNTWrapperSession: () => session },
-      NodeIQQNTStartupSessionWrapper: { create: () => { throw new Error("official mode must not create startupSession"); } },
+      NodeIQQNTStartupSessionWrapper: { create: () => { throw new Error("desktop mode must not create startupSession"); } },
     };
 
     const bridge = new Bridge({
-      mode: "official",
+      mode: "desktop",
       wrapper: mockWrapper,
       qqResourceAppDir: tmpDir,
       qrcodePath: path.join(tmpDir, "qr.png"),
-      officialPollIntervalMs: 10,
-      officialBootstrapDelayMs: 20,
-      officialReadyTimeoutMs: 500,
+      desktopPollIntervalMs: 10,
+      desktopBootstrapDelayMs: 20,
+      desktopReadyTimeoutMs: 500,
       livenessCheckIntervalMs: 0,
     });
     t.after(() => {
@@ -346,8 +346,8 @@ describe("Official client mode (WAYLAY_MODE=official)", () => {
     await new Promise((r) => setTimeout(r, 40));
     assert.equal(qrRequested, 1);
 
-    // User scans QR -> official QQ fires onQRCodeLoginSucceed, then brings up session services 25ms later
-    loginListener.onQRCodeLoginSucceed({ uin: "3597656306", uid: "u_official" });
+    // User scans QR -> desktop QQ fires onQRCodeLoginSucceed, then brings up session services 25ms later
+    loginListener.onQRCodeLoginSucceed({ uin: "3597656306", uid: "u_desktop" });
     assert.equal(bridge.sessionReady, false);
 
     await new Promise((r) => setTimeout(r, 25));
@@ -360,23 +360,23 @@ describe("Official client mode (WAYLAY_MODE=official)", () => {
     assert.equal(calls.buddyListeners, 1);
     assert.equal(calls.profileListeners, 1);
     assert.equal(calls.groupListeners, 1);
-    // Official mode must NOT call onLine(true) itself
+    // Desktop mode must NOT call onLine(true) itself
     assert.deepEqual(calls.onlineCalls, []);
 
-    // Official mode liveness detects if official QQ tears down msgService on logout
+    // Desktop mode liveness detects if desktop QQ tears down msgService on logout
     setServicesReady(false);
     bridge._runLivenessCheck();
     bridge._runLivenessCheck();
     assert.equal(bridge.isOnline(), false);
     assert.equal(bridge.offlineReason, "liveness_probe_failed");
-    // Official mode must NOT tear down or call msf.offline() behind official QQ's back
+    // Desktop mode must NOT tear down or call msf.offline() behind desktop QQ's back
     assert.equal(calls.msfOffline, 0);
   });
 
-  test("discovers already-logged-in official QQ session during bootstrap", async (t) => {
+  test("discovers already-logged-in desktop QQ session during bootstrap", async (t) => {
     const tmpDir = makeTmpAppDir();
     const { calls, session, setServicesReady } = makeMockServices();
-    setServicesReady(true); // official QQ already auto-logged in before bootstrap
+    setServicesReady(true); // desktop QQ already auto-logged in before bootstrap
     session.getProfileService().getSelfStatus = () => ({
       status: 10, uin: "3597656306", uid: "u_auto",
     });
@@ -397,12 +397,12 @@ describe("Official client mode (WAYLAY_MODE=official)", () => {
     };
 
     const bridge = new Bridge({
-      mode: "official",
+      mode: "desktop",
       wrapper: mockWrapper,
       qqResourceAppDir: tmpDir,
       qrcodePath: path.join(tmpDir, "qr.png"),
-      officialPollIntervalMs: 10,
-      officialBootstrapDelayMs: 20,
+      desktopPollIntervalMs: 10,
+      desktopBootstrapDelayMs: 20,
       livenessCheckIntervalMs: 0,
     });
     t.after(() => {

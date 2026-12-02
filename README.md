@@ -45,11 +45,11 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node ←�
 | `WAYLAY_MODE` | 登录与会话 |
 |---|---|
 | `standalone`（默认） | Waylay 加载内核，初始化引擎和会话，并管理连接及断线清理。 |
-| `official` | 在 Xvfb 中启动官方 QQ 的原始应用入口。QQ 管理引擎、会话和票据刷新。Waylay 在确认当前账号且消息、好友、群和资料服务就绪后注册监听。无法确认当前账号时，控制台提供二维码供用户确认。 |
+| `desktop` | 在 Xvfb 中启动完整 Linux QQ 桌面客户端。QQ 管理引擎、会话和票据刷新。Waylay 在确认当前账号且消息、好友、群和资料服务就绪后注册监听。无法确认当前账号时，控制台提供二维码供用户确认。 |
 
-两种模式都支持扫码、快捷登录和会话状态检测。使用本仓库的 Compose 配置时，可在 `.env` 中设置 `WAYLAY_MODE=official` 后运行 `docker compose up -d`。直接启动 Electron 时可用 `--mode=official` 覆盖环境变量。首页和 `GET /api/status` 均显示实际运行模式。
+两种模式都支持扫码、快捷登录和会话状态检测。使用本仓库的 Compose 配置时，可在 `.env` 中设置 `WAYLAY_MODE=desktop` 后运行 `docker compose up -d`。直接启动 Electron 时可用 `--mode=desktop` 覆盖环境变量。首页和 `GET /api/status` 均显示实际运行模式。
 
-普通踢线或鉴权失效后，即使设置了 `AUTO_RELOGIN=false`，官方模式仍可在 QQ 自行登录后重新接入。安全踢线会暂停恢复，直到用户手动请求新二维码并完成登录。
+普通踢线或鉴权失效后，即使设置了 `AUTO_RELOGIN=false`，桌面模式仍可在 QQ 自行登录后重新接入。安全踢线会暂停恢复，直到用户手动请求新二维码并完成登录。
 
 ## Web 控制台
 
@@ -162,7 +162,7 @@ environment:
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `WAYLAY_MODE` | `standalone` | `standalone` 由 Waylay 初始化内核，`official` 连接官方客户端管理的会话 |
+| `WAYLAY_MODE` | `standalone` | `standalone` 由 Waylay 初始化内核，`desktop` 连接桌面客户端管理的会话 |
 | `BRIDGE_PORT` | `13000` | Bridge WebSocket/HTTP 端口 |
 | `BRIDGE_HOST` | `0.0.0.0` | 监听地址 |
 | `AUTO_LOGIN_QQ` | — | 快速登录 QQ 号 |

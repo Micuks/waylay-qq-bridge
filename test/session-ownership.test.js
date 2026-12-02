@@ -59,17 +59,17 @@ function kernel() {
 }
 
 test("timers accept zero and reject partial, negative and overflowing environment values", () => {
-  const valid = parseConfig(["--mode=official"], { WAYLAY_MODE: "standalone",
+  const valid = parseConfig(["--mode=desktop"], { WAYLAY_MODE: "standalone",
     LIVENESS_CHECK_INTERVAL_MS: "0", LIVENESS_FAIL_THRESHOLD: "0", MSF_DISCONNECT_GRACE_MS: "1" });
-  assert.equal(valid.mode, "official");
+  assert.equal(valid.mode, "desktop");
   assert.equal(valid.livenessCheckIntervalMs, 0);
   assert.equal(valid.livenessFailThreshold, 1);
   assert.equal(valid.msfDisconnectGraceMs, 1);
   for (const value of ["", "-1", "1e3", "0.1", "2s", "2147483648", "Infinity"]) {
-    const cfg = parseConfig([], { WAYLAY_MODE: "OFFICIAL", LIVENESS_CHECK_INTERVAL_MS: value,
+    const cfg = parseConfig([], { WAYLAY_MODE: "DESKTOP", LIVENESS_CHECK_INTERVAL_MS: value,
       LIVENESS_FAIL_THRESHOLD: value, MSF_DISCONNECT_GRACE_MS: value });
     assert.deepEqual([cfg.mode, cfg.livenessCheckIntervalMs, cfg.livenessFailThreshold, cfg.msfDisconnectGraceMs],
-      ["official", 30000, 2, 60000]);
+      ["desktop", 30000, 2, 60000]);
   }
 });
 
@@ -134,7 +134,7 @@ test("kick inside a native listener registration cannot finish bringing a dead s
 });
 
 test("service identity checks support fresh native facades and add-only service reuse", (t) => {
-  const bridge = signedIn(t, "official");
+  const bridge = signedIn(t, "desktop");
   const { session, services, added } = kernel();
   delete services.Msg.removeKernelMsgListener;
   delete services.Buddy.removeKernelBuddyListener;

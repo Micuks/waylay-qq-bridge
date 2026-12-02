@@ -63,7 +63,7 @@ function services(getSelfStatus) {
   return { listeners, profile, session, msg };
 }
 
-function fixture(t, mode = "official", config = {}) {
+function fixture(t, mode = "desktop", config = {}) {
   const tick = clock(t);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "waylay-login-"));
   fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "3.2.36" }));
@@ -87,7 +87,7 @@ function fixture(t, mode = "official", config = {}) {
   };
   const bridge = new Bridge({
     mode, wrapper, qqResourceAppDir: root, qrcodePath: path.join(root, "qr.png"),
-    officialBootstrapDelayMs: 10, officialPollIntervalMs: 5, officialReadyTimeoutMs: 50,
+    desktopBootstrapDelayMs: 10, desktopPollIntervalMs: 5, desktopReadyTimeoutMs: 50,
     livenessCheckIntervalMs: 0, autoRelogin: false, ...config,
   });
   bridge._getGlobalDataDir = () => root;
@@ -101,19 +101,19 @@ function fixture(t, mode = "official", config = {}) {
   return { tick, bridge, native, login, wrapper, calls, loginListeners, removed };
 }
 
-test("uninitialized official login singleton times out with no listener or native startup", async (t) => {
+test("uninitialized desktop login singleton times out with no listener or native startup", async (t) => {
   const { bridge, login, tick, loginListeners } = fixture(t);
   login.getMachineGuid = () => { throw new Error("not ready"); };
   login.getMsfStatus = () => 0;
-  const rejected = assert.rejects(bridge.init(), /Timed out waiting for official QQ login service/);
+  const rejected = assert.rejects(bridge.init(), /Timed out waiting for desktop QQ login service/);
   await tick(50);
   await rejected;
   assert.equal(bridge.canRequestQRCode(), false);
   assert.equal(loginListeners.length, 0);
 });
 
-test("official bootstrap uses the connected self and a UID mapping even when configured and saved users differ", async (t) => {
-  const { bridge, login, native, calls, tick } = fixture(t, "official", { quickLoginQQ: alice.uin });
+test("desktop bootstrap uses the connected self and a UID mapping even when configured and saved users differ", async (t) => {
+  const { bridge, login, native, calls, tick } = fixture(t, "desktop", { quickLoginQQ: alice.uin });
   login.getLoginList = () => { throw new Error("history is not an active identity"); };
   native.profile.getSelfStatus = () => ({ statusInfo: { status: 30, uid: bob.uid } });
   native.profile.getUinByUid = (_, uids) => {
@@ -130,7 +130,7 @@ test("official bootstrap uses the connected self and a UID mapping even when con
 });
 
 test("a ready singleton and local history alone never publish an identity or quick-login over it", async (t) => {
-  const { bridge, login, native, calls, tick } = fixture(t, "official", { quickLoginQQ: alice.uin });
+  const { bridge, login, native, calls, tick } = fixture(t, "desktop", { quickLoginQQ: alice.uin });
   login.getLoginList = async () => ({ result: 0, LocalLoginInfoList: [alice] });
   native.profile.getSelfStatus = () => ({ status: 10 });
   await bridge.init();
@@ -139,7 +139,7 @@ test("a ready singleton and local history alone never publish an identity or qui
   assert.equal(bridge.selfInfo.uin, "");
   assert.deepEqual(calls.quick, []);
   assert.equal(calls.qr, 1);
-  assert.equal(bridge.offlineReason, "official_identity_unavailable");
+  assert.equal(bridge.offlineReason, "desktop_identity_unavailable");
 });
 
 test("login success wins over in-flight discovery, and differing services wait for the new account", async (t) => {
@@ -179,14 +179,14 @@ test("failed core listener attachment retries the same authenticated singleton w
   assert.equal(native.listeners.profile.length, 1);
 });
 
-test("an official attach timeout clears a staged identity and permits manual QR after a hung native getter", async (t) => {
+test("a desktop attach timeout clears a staged identity and permits manual QR after a hung native getter", async (t) => {
   const { bridge, native, loginListeners, tick } = fixture(t);
   const hung = deferred();
   native.profile.getSelfStatus = () => hung.promise;
   await bridge.init();
   loginListeners.at(-1).onQRCodeLoginSucceed(alice);
   await tick(50);
-  assert.equal(bridge.offlineReason, "official_attach_timeout");
+  assert.equal(bridge.offlineReason, "desktop_attach_timeout");
   assert.equal(bridge.canRequestQRCode(), true);
   // The old lookup and the fresh observation already in progress both report
   // a different account; neither is proof that the timed-out Alice is live.
@@ -197,7 +197,7 @@ test("an official attach timeout clears a staged identity and permits manual QR 
   assert.equal(bridge.requestQRCode(), true);
 });
 
-test("official session or account replacement immediately retires its listeners and validates the new self", async (t) => {
+test("desktop session or account replacement immediately retires its listeners and validates the new self", async (t) => {
   const { bridge, native, wrapper, tick } = fixture(t);
   native.profile.getSelfStatus = () => ({ ...alice, status: 10 });
   await bridge.init();
@@ -221,7 +221,7 @@ test("official session or account replacement immediately retires its listeners 
   assert.equal(bridge.selfInfo.uid, alice.uid);
 });
 
-for (const mode of ["official", "standalone"]) {
+for (const mode of ["desktop", "standalone"]) {
   test(mode + " cancels a pending auto-login history read and delayed QR retry on a security kick", async (t) => {
     const { bridge, login, wrapper, calls, loginListeners, tick } = fixture(t, mode);
     wrapper.NodeIQQNTWrapperSession.getNTWrapperSession = () => null;
@@ -377,14 +377,14 @@ test("a synchronous valid QR callback wins when the native method returns a neve
   assert.equal(bridge.hasCurrentQRCode(), true);
 });
 
-test("late official confirmation recovers a timed-out attach without another native quick-login or QR", async (t) => {
+test("late desktop confirmation recovers a timed-out attach without another native quick-login or QR", async (t) => {
   const { bridge, native, calls, loginListeners, tick } = fixture(t);
   native.profile.getSelfStatus = () => ({ ...alice, status: 10 });
   await bridge.init();
   const old = loginListeners.at(-1);
   old.onQRCodeLoginSucceed(bob);
   await tick(120);
-  assert.equal(bridge.offlineReason, "official_attach_timeout");
+  assert.equal(bridge.offlineReason, "desktop_attach_timeout");
   assert.equal(bridge.selfInfo.uin, "");
   assert.deepEqual(calls.quick, []);
   assert.equal(calls.qr, 0);
@@ -397,8 +397,8 @@ test("late official confirmation recovers a timed-out attach without another nat
   assert.equal(bridge.isOnline(), true);
 });
 
-test("the official client's own confirmed login supersedes the automatic quick-login candidate", async (t) => {
-  const { bridge, loginListeners, wrapper, native, calls, tick } = fixture(t, "official", { quickLoginQQ: alice.uin });
+test("the desktop client's own confirmed login supersedes the automatic quick-login candidate", async (t) => {
+  const { bridge, loginListeners, wrapper, native, calls, tick } = fixture(t, "desktop", { quickLoginQQ: alice.uin });
   wrapper.NodeIQQNTWrapperSession.getNTWrapperSession = () => null;
   await bridge.init();
   await tick(10);
@@ -410,8 +410,8 @@ test("the official client's own confirmed login supersedes the automatic quick-l
   assert.deepEqual(calls.quick, []);
 });
 
-test("an explicit official logout stays offline until a new confirmed login, even with auto-relogin enabled", async (t) => {
-  const { bridge, native, loginListeners, calls, tick } = fixture(t, "official", { autoRelogin: true });
+test("an explicit desktop logout stays offline until a new confirmed login, even with auto-relogin enabled", async (t) => {
+  const { bridge, native, loginListeners, calls, tick } = fixture(t, "desktop", { autoRelogin: true });
   native.profile.getSelfStatus = () => ({ ...alice, status: 10 });
   await bridge.init();
   await tick(10);
@@ -430,8 +430,8 @@ test("an explicit official logout stays offline until a new confirmed login, eve
   assert.equal(bridge.selfInfo.uin, bob.uin);
 });
 
-test("official self-status checks use the same presence grace and recovery as native events", async (t) => {
-  const { bridge, native, tick } = fixture(t, "official", { silentOfflineGraceMs: 20 });
+test("desktop self-status checks use the same presence grace and recovery as native events", async (t) => {
+  const { bridge, native, tick } = fixture(t, "desktop", { silentOfflineGraceMs: 20 });
   let status = 10;
   native.profile.getSelfStatus = () => ({ ...alice, status });
   await bridge.init();
@@ -464,8 +464,8 @@ test("raw quick login observes only the requested account and returns the native
 });
 
 for (const recovery of ["disabled", "delay", "cooldown"]) {
-  test("official QQ can reauthenticate while bridge recovery is " + recovery, async (t) => {
-    const { bridge, loginListeners, native, calls, tick } = fixture(t, "official", {
+  test("desktop QQ can reauthenticate while bridge recovery is " + recovery, async (t) => {
+    const { bridge, loginListeners, native, calls, tick } = fixture(t, "desktop", {
       autoRelogin: recovery !== "disabled", reloginDelayMs: 1000,
     });
     native.profile.getSelfStatus = () => ({ ...alice, status: 10 });
@@ -485,7 +485,7 @@ for (const recovery of ["disabled", "delay", "cooldown"]) {
     assert.equal(bridge.isOnline(), false);
     assert.equal(calls.qr, 0);
     assert.deepEqual(calls.quick, []);
-    // No self getter on this version. A new success on the current official
+    // No self getter on this version. A new success on the current desktop
     // listener can confirm recovery on the same services and account.
     delete native.profile.getSelfStatus;
     passive.onQRCodeLoginSucceed(alice);
@@ -520,8 +520,8 @@ test("native account switch retires login callbacks and preserves the new accoun
 });
 
 for (const autoRelogin of [true, false]) {
-  test("official recovery rediscovers an unavailable login singleton with auto-relogin " + autoRelogin, async (t) => {
-    const { bridge, native, wrapper, login, loginListeners, calls, tick } = fixture(t, "official", {
+  test("desktop recovery rediscovers an unavailable login singleton with auto-relogin " + autoRelogin, async (t) => {
+    const { bridge, native, wrapper, login, loginListeners, calls, tick } = fixture(t, "desktop", {
       autoRelogin, reloginDelayMs: 25,
     });
     native.profile.getSelfStatus = () => ({ ...alice, status: 10 });
@@ -549,14 +549,14 @@ for (const autoRelogin of [true, false]) {
     await tick(50);
     assert.equal(bridge.selfInfo.uid, bob.uid);
     assert.equal(bridge.isOnline(), true);
-    assert.equal(bridge._officialLoginPollTimer, null);
+    assert.equal(bridge._desktopLoginPollTimer, null);
     assert.equal(calls.qr, 0);
     assert.deepEqual(calls.quick, []);
   });
 }
 
 test("security kick cancels singleton rediscovery; manual QR remains available when QQ returns", async (t) => {
-  const { bridge, native, wrapper, login, loginListeners, calls, tick } = fixture(t, "official", { autoRelogin: true });
+  const { bridge, native, wrapper, login, loginListeners, calls, tick } = fixture(t, "desktop", { autoRelogin: true });
   native.profile.getSelfStatus = () => ({ ...alice, status: 10 });
   await bridge.init();
   await tick(10);
@@ -564,7 +564,7 @@ test("security kick cancels singleton rediscovery; manual QR remains available w
   wrapper.NodeIKernelLoginService.get = () => null;
   bridge._handleKickedOffLine({});
   retired.onKickedOffLine({ securityKickedType: 1 });
-  assert.equal(bridge._officialLoginPollTimer, null);
+  assert.equal(bridge._desktopLoginPollTimer, null);
   const observed = loginListeners.length;
   wrapper.NodeIKernelLoginService.get = () => login;
   await tick(10000);
@@ -578,7 +578,7 @@ test("security kick cancels singleton rediscovery; manual QR remains available w
   assert.equal(bridge.isOnline(), true);
 });
 
-test("a passive official observer follows singleton replacements without issuing login", async (t) => {
+test("a passive desktop observer follows singleton replacements without issuing login", async (t) => {
   const { bridge, native, wrapper, login, loginListeners, calls, tick } = fixture(t);
   native.profile.getSelfStatus = () => ({ ...alice, status: 10 });
   await bridge.init();
@@ -681,19 +681,19 @@ test("a hung active self-status read permits a newer observation without late ac
   assert.equal(bridge.selfInfo.uid, bob.uid);
 });
 
-test("official mode ignores pre-attach onLogoutSucceed during login-window to main-session handoff", async (t) => {
+test("desktop mode ignores pre-attach onLogoutSucceed during login-window to main-session handoff", async (t) => {
   const { bridge, native, loginListeners, tick } = fixture(t);
   native.ready = false;
   await bridge.init();
 
-  // Official QQ emits onQRCodeLoginSucceed and immediately fires onLogoutSucceed
+  // Desktop QQ emits onQRCodeLoginSucceed and immediately fires onLogoutSucceed
   // while closing the login window before the nt_1 session services initialize.
   loginListeners.at(-1).onQRCodeLoginSucceed(alice);
   loginListeners.at(-1).onLogoutSucceed();
   assert.equal(bridge.offlineReason, "");
   assert.equal(bridge.selfInfo.uin, alice.uin);
 
-  // Once official QQ brings up session services, Waylay attaches cleanly.
+  // Once desktop QQ brings up session services, Waylay attaches cleanly.
   native.ready = true;
   native.profile.getSelfStatus = () => ({ ...alice, status: 10 });
   await tick(20);
