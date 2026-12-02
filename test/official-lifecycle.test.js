@@ -680,3 +680,29 @@ test("a hung active self-status read permits a newer observation without late ac
   await flush();
   assert.equal(bridge.selfInfo.uid, bob.uid);
 });
+
+test("official mode ignores pre-attach onLogoutSucceed during login-window to main-session handoff", async (t) => {
+  const { bridge, native, loginListeners, tick } = fixture(t);
+  native.ready = false;
+  await bridge.init();
+
+  // Official QQ emits onQRCodeLoginSucceed and immediately fires onLogoutSucceed
+  // while closing the login window before the nt_1 session services initialize.
+  loginListeners.at(-1).onQRCodeLoginSucceed(alice);
+  loginListeners.at(-1).onLogoutSucceed();
+  assert.equal(bridge.offlineReason, "");
+  assert.equal(bridge.selfInfo.uin, alice.uin);
+
+  // Once official QQ brings up session services, Waylay attaches cleanly.
+  native.ready = true;
+  native.profile.getSelfStatus = () => ({ ...alice, status: 10 });
+  await tick(20);
+  assert.equal(bridge.isOnline(), true);
+  assert.equal(bridge.selfInfo.uin, alice.uin);
+
+  // A subsequent onLogoutSucceed after session attachment still signs out properly.
+  loginListeners.at(-1).onLogoutSucceed();
+  assert.equal(bridge.isOnline(), false);
+  assert.equal(bridge.offlineReason, "logged_out");
+});
+

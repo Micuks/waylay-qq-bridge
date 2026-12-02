@@ -758,6 +758,13 @@ class Bridge {
       },
       onLogoutSucceed: () => {
         if (!current() || !this._sessionIdentity) return;
+        // Official Linux QQ emits onLogoutSucceed right after onQRCodeLoginSucceed
+        // while closing the login-window context before bringing up the main session.
+        // Only treat it as a sign-out once an official session is actually attached.
+        if (this.mode === "official" && !this.session) {
+          console.log("[bridge] Ignoring pre-attach onLogoutSucceed during official QQ login handoff");
+          return;
+        }
         this._invalidateSession("logged_out", "QQ reported logout", { relogin: false });
         this._listenForOfficialLogin();
       },
