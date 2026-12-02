@@ -8,8 +8,16 @@ const { VERSION } = require("./version");
 
 // --- Parse CLI arguments and environment ---
 
+function parseNonNegativeInt(raw, fallback) {
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  const n = parseInt(String(raw), 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
 function parseConfig() {
+  const rawMode = (process.env.WAYLAY_MODE || "standalone").trim().toLowerCase();
   const config = {
+    mode: rawMode === "official" ? "official" : "standalone",
     port: parseInt(process.env.BRIDGE_PORT || "13000"),
     host: process.env.BRIDGE_HOST || "0.0.0.0",
     quickLoginQQ: process.env.AUTO_LOGIN_QQ || "",
@@ -20,6 +28,11 @@ function parseConfig() {
     // Device name reported to QQ (login hostName + deviceInfo.devName). Defaults to os.hostname().
     deviceName: process.env.DEVICE_NAME || "",
     qqResourceAppDir: process.env.QQ_APP_DIR || "/opt/QQ/resources/app",
+
+    // Active session liveness watchdog (local MSF / kernel status check; 0 disables)
+    livenessCheckIntervalMs: parseNonNegativeInt(process.env.LIVENESS_CHECK_INTERVAL_MS, 30000),
+    livenessFailThreshold: Math.max(1, parseNonNegativeInt(process.env.LIVENESS_FAIL_THRESHOLD, 2)),
+    msfDisconnectGraceMs: parseNonNegativeInt(process.env.MSF_DISCONNECT_GRACE_MS, 60000),
 
     // OneBot v11 config
     onebotWsPort: parseInt(process.env.ONEBOT_WS_PORT || "0"),
@@ -35,6 +48,10 @@ function parseConfig() {
   };
 
   for (const arg of process.argv) {
+    if (arg.startsWith("--mode=")) {
+      const m = arg.split("=")[1].trim().toLowerCase();
+      config.mode = m === "official" ? "official" : "standalone";
+    }
     if (arg.startsWith("--port=")) config.port = parseInt(arg.split("=")[1]);
     if (arg.startsWith("--host=")) config.host = arg.split("=")[1];
     if (arg.startsWith("--qq-app-dir=")) config.qqResourceAppDir = arg.split("=")[1];

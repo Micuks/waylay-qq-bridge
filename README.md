@@ -149,10 +149,14 @@ environment:
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
+| `WAYLAY_MODE` | `standalone` | 运行模式：`standalone`（默认，极简轻量直接加载 `wrapper.node`）或 `official`（**高稳推荐**，在 Xvfb 内完整启动未修改的官方 Linux QQ 客户端并零侵入挂载实时单例，显著降低长周期会话失效概率） |
 | `BRIDGE_PORT` | `13000` | Bridge WebSocket/HTTP 端口 |
 | `BRIDGE_HOST` | `0.0.0.0` | 监听地址 |
 | `AUTO_LOGIN_QQ` | — | 快速登录 QQ 号 |
-| `AUTO_RELOGIN` | `true` | 普通踢线后自动重登（风控/安全踢线时会自动暂停，防死循环） |
+| `AUTO_RELOGIN` | `true` | 普通踢线 / MSF 鉴权失效后自动重登或刷新二维码（风控/安全踢线时会自动暂停，防死循环） |
+| `LIVENESS_CHECK_INTERVAL_MS` | `30000` | 本地会话真活检测间隔（毫秒，零额外发包检查 MSF 状态与内核服务存活；`0` 禁用） |
+| `LIVENESS_FAIL_THRESHOLD` | `2` | 连续真活检测失败多少次后标记会话离线 |
+| `MSF_DISCONNECT_GRACE_MS` | `60000` | MSF 断开状态恢复宽限期（毫秒） |
 | `DEVICE_NAME` | 容器/宿主机 `hostname` | 上报给 QQ 的设备名称（覆盖 `hostName` / `devName`） |
 | `WAYLAY_HOSTNAME` | `linux-desktop` | Docker Compose 容器主机名（避免默认上报 `waylay`） |
 | `WAYLAY_MAC_ADDRESS` | `02:42:ac:11:00:52` | Docker Compose 固定容器 MAC（重建容器保持快速登录有效） |

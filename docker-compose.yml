@@ -20,6 +20,11 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
+      # Runtime mode:
+      #   - standalone (default): lightweight direct wrapper.node (~150MB RAM)
+      #   - official: runs unmodified official Linux QQ inside Xvfb and attaches
+      #     Waylay to the live singletons (recommended for maximum long-running stability)
+      - WAYLAY_MODE=${WAYLAY_MODE:-standalone}
       - BRIDGE_PORT=13000
       - BRIDGE_HOST=0.0.0.0
       # Quick login: set your QQ number to skip QR code on restart

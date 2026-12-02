@@ -299,15 +299,24 @@ class BridgeServer {
       }
     }
 
+    const live = bridge._liveness || {};
     const data = {
       status: "ok",
       version: SERVER_VERSION,
+      mode: bridge.mode || "standalone",
       qq_version: (bridge.packageJSON && bridge.packageJSON.version) || "",
       qq_profile: bridge.profile ? bridge.profile.label + " (" + bridge.profile.resolvedBy + ")" : "",
       uptime_sec: Math.floor((Date.now() - SERVER_START_MS) / 1000),
       logged_in: Boolean(selfInfo.uin),
       session_ready: Boolean(bridge.sessionReady),
       offline_reason: bridge.offlineReason || "",
+      liveness: {
+        msf_status: live.msfStatus ?? null,
+        last_check_at: live.lastCheckAt || 0,
+        last_ok_at: live.lastOkAt || 0,
+        consecutive_failures: live.consecutiveFailures || 0,
+        last_error: live.lastError || "",
+      },
       uin: selfInfo.uin || "",
       nickname: selfInfo.nickName || "",
       qrcode_available: qrAvailable,

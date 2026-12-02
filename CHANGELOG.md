@@ -2,6 +2,20 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.0] - 2026-12-02
+
+### 新增
+
+- **双运行模式（`WAYLAY_MODE=official | standalone`）**：新增 **官方客户端托管模式（`WAYLAY_MODE=official`）**，在同一 Docker 镜像内直接启动未修改的官方 Linux QQ 客户端（Xvfb 环境），由官方客户端完整接管引擎初始化、RDelivery、票据刷新与后台保活生命周期，Waylay 零侵入挂载 `wrapper.node` 实时单例并对外暴露一致的 `/qrcode`、`/api/status`、OneBot v11 与 Milky 接口，大幅降低纯无头模式在长周期运行中的会话失效概率；默认仍保留轻量 `standalone` 模式以兼容低内存部署。
+- **内置本地真活看门狗（`LIVENESS_CHECK_INTERVAL_MS`）**：周期性零发包巡检 MSF 连接状态、内核子服务存活与服务端时间，连续失败达到阈值（`LIVENESS_FAIL_THRESHOLD`，默认 2 次）即标记 `liveness_probe_failed` 并同步下线 OneBot `get_status` / 心跳，恢复后自动还原在线态；`/api/status` 新增 `mode` 与 `liveness` 遥测字段。
+- **MSF 断链看门狗（`MSF_DISCONNECT_GRACE_MS`）**：`onMSFStatusChange` 从纯日志升级为带 60s 恢复宽限期的真实状态机，超时未恢复即标记 `msf_disconnected` 并在 `standalone` 模式尝试轻量拉起 MSF。
+
+### 修复
+
+- **终止 `-10003 (w21)` 死循环风暴**：`standalone` 模式遇到 MSF `-10003 / -10004` 或踢线导致会话失效时，立即通过 `onLine(false)`、`getMSFService().offline()` 与 `startupSession.stop()` 干净收尾死会话，避免残留内核每隔 15 秒持续以失效票据重试；并在非风控场景下按冷却期自动尝试恢复或生成新二维码。
+- **连续 `-10001` 鉴权错误升级**：单次瞬态 `-10001` 不误报离线，但 60 秒内连续触发 3 次 `-10001` 时自动升级为 `msf_auth_invalid`（收到正常消息或同步完成自动清零计数）。
+- 对齐 `standalone` 模式中 `initWithDeskTopConfig` / `loginService.initConfig` 的 `platVer`（统一为 `os.release()`），并补充 `engine.readyToShow()` 与 `onUserOnlineResult` 异常日志。
+
 ## [0.4.7] - 2026-12-01
 
 ### 修复
