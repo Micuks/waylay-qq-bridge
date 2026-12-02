@@ -3,7 +3,8 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
-const { WebSocketServer, WebSocket } = require("ws");
+const { WebSocketServer } = require("ws");
+const { mapReplacer, sendWebSocket } = require("./transport");
 const { randomUUID } = require("crypto");
 const { VERSION } = require("./version");
 
@@ -108,11 +109,7 @@ class BridgeServer {
   /** Broadcast an event to all connected WebSocket clients */
   broadcast(message) {
     const payload = JSON.stringify(message, mapReplacer);
-    for (const ws of this.wsClients) {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(payload);
-      }
-    }
+    for (const ws of this.wsClients) sendWebSocket(ws, payload);
   }
 
   /** Push a kernel event to connected clients */
@@ -161,9 +158,7 @@ class BridgeServer {
         return;
       }
       const result = await this._handleRequest(msg);
-      if (result && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(result, mapReplacer));
-      }
+      if (result) sendWebSocket(ws, JSON.stringify(result, mapReplacer));
     });
   }
 
@@ -229,11 +224,7 @@ class BridgeServer {
     // Actively (re)generate a login QR — backs the console's refresh button so
     // it produces a fresh code instead of re-reading a deleted /tmp/qrcode.png.
     if (urlPath === "/api/refresh-qr") {
-      const ok = this.bridge && typeof this.bridge.requestQRCode === "function"
-        ? this.bridge.requestQRCode()
-        : false;
-      res.writeHead(ok ? 200 : 503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      return res.end(JSON.stringify({ ok }));
+      return this._refreshQr(res);
     }
 
     // QR code: PNG by default, HTML shell when a browser asks for it
@@ -267,16 +258,25 @@ class BridgeServer {
     res.end("Not found");
   }
 
+  async _refreshQr(res) {
+    let ok = false;
+    try {
+      if (this.bridge?.canRequestQRCode?.()) ok = Boolean(await this.bridge.requestQRCode());
+    } catch (err) {
+      console.warn("[server] QR request failed:", err?.message ?? String(err));
+    }
+    res.writeHead(ok ? 200 : 503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ ok }));
+  }
+
   _serveQrPng(res) {
-    const qrPath = (this.bridge && this.bridge.qrcodePath) || "/tmp/qrcode.png";
-    fs.readFile(qrPath, (err, buf) => {
-      if (err) {
-        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-        return res.end("QR code not available yet");
-      }
+    const png = this.bridge?.getCurrentQRCode?.();
+    if (png?.length) {
       res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
-      res.end(buf);
-    });
+      return res.end(png);
+    }
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    res.end("QR code not available");
   }
 
   _handleStatus(req, res) {
@@ -285,13 +285,8 @@ class BridgeServer {
     const onebot = bridge.onebotAdapter || null;
     const milky = bridge.milkyAdapter || null;
     const selfInfo = bridge.selfInfo || {};
-    const qrPath = bridge.qrcodePath || "/tmp/qrcode.png";
-    const qrAvailable = (() => {
-      try { return fs.statSync(qrPath).size > 0; }
-      catch { return false; }
-    })();
 
-    const onebotForwardClients = onebot && onebot.wss && onebot.wss.clients ? onebot.wss.clients.size : 0;
+    const onebotForwardClients = onebot?.forwardClients?.size ?? onebot?.wss?.clients?.size ?? 0;
     let onebotReverseConnected = 0;
     if (onebot && onebot.reverseClients) {
       for (const ws of onebot.reverseClients.values()) {
@@ -299,18 +294,30 @@ class BridgeServer {
       }
     }
 
+    const live = bridge._liveness || {};
     const data = {
       status: "ok",
       version: SERVER_VERSION,
+      mode: bridge.mode || "standalone",
       qq_version: (bridge.packageJSON && bridge.packageJSON.version) || "",
       qq_profile: bridge.profile ? bridge.profile.label + " (" + bridge.profile.resolvedBy + ")" : "",
       uptime_sec: Math.floor((Date.now() - SERVER_START_MS) / 1000),
       logged_in: Boolean(selfInfo.uin),
-      session_ready: Boolean(bridge.sessionReady),
+      session_ready: !bridge.offlineReason && Boolean(bridge.isOnline?.() ?? bridge.sessionReady),
       offline_reason: bridge.offlineReason || "",
+      liveness: {
+        enabled: cfg.livenessCheckIntervalMs !== 0,
+        last_result: live.lastResult ?? null,
+        msf_status: live.msfStatus ?? null,
+        last_check_at: live.lastCheckAt || 0,
+        last_ok_at: live.lastOkAt || 0,
+        consecutive_failures: live.consecutiveFailures || 0,
+        last_error: live.lastError || "",
+      },
       uin: selfInfo.uin || "",
       nickname: selfInfo.nickName || "",
-      qrcode_available: qrAvailable,
+      qrcode_available: Boolean(bridge.getCurrentQRCode?.()?.length),
+      qrcode_refreshable: Boolean(bridge.canRequestQRCode?.()),
       bridge_port: this.port,
       bridge_host: this.host,
       bridge_ws_clients: this.wsClients ? this.wsClients.size : 0,
@@ -331,13 +338,14 @@ class BridgeServer {
       },
     };
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-    res.end(JSON.stringify(data));
+    res.end(JSON.stringify(data, mapReplacer));
   }
 
   // --- Request dispatch ---
 
   async _handleRequest(msg) {
-    const echo = msg.data?.echo || randomUUID();
+    const echo = msg?.data?.echo ?? randomUUID();
+    if (!msg || typeof msg !== "object") return { type: "unknown", data: { echo } };
     try {
       if (msg.type === "call") {
         const result = await this.bridge.handleCall(msg.data.func, msg.data.args);
@@ -351,21 +359,13 @@ class BridgeServer {
         return { type: "tell_port", data: { success: true, echo } };
       }
     } catch (e) {
-      console.error(`[server] Error handling ${msg.type}:`, e.message);
-      return { type: msg.type, data: { result: e.message, echo } };
+      const message = e?.message ?? String(e);
+      console.error(`[server] Error handling ${msg.type}:`, message);
+      return { type: msg.type, data: { result: message, echo } };
     }
     return { type: "unknown", data: { echo } };
   }
 }
 
-/** JSON.stringify replacer that converts Map to plain object */
-function mapReplacer(key, value) {
-  if (value instanceof Map) {
-    const obj = {};
-    for (const [k, v] of value) obj[k] = v;
-    return obj;
-  }
-  return value;
-}
-
+/** Keep native maps and 64-bit identifiers representable on the JSON wire. */
 module.exports = { BridgeServer };

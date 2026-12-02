@@ -9,10 +9,10 @@ const { ntToOneBot, segmentsToRawMessage, registerImageFile } = require("./messa
  * Returns an array of OB11 event objects (can be 0 or more per kernel event).
  */
 class EventTranslator {
-  constructor(bridge) {
+  constructor(bridge, lastMessageId = 0) {
     this.bridge = bridge;
     // msgId -> short id (int32) for OneBot compatibility
-    this._msgIdCounter = 0;
+    this._msgIdCounter = lastMessageId;
     this._msgIdMap = new Map(); // msgId -> shortId
     this._shortIdMap = new Map(); // shortId -> msgId
     this._msgCache = new Map(); // shortId -> msg data
@@ -34,6 +34,18 @@ class EventTranslator {
     this._pendingProfileReqs = new Map();
     // Pending outbound sendMsg waiters: "chatType:peerUid" -> [{ resolve, timer }]
     this._pendingSendReqs = new Map();
+  }
+
+  close() {
+    for (const pending of [this._pendingSendReqs, this._pendingFileReqs, this._pendingProfileReqs]) {
+      for (const entries of pending.values()) {
+        for (const entry of Array.isArray(entries) ? entries : [entries]) {
+          clearTimeout(entry.timer);
+          entry.resolve(null);
+        }
+      }
+      pending.clear();
+    }
   }
 
   /** Wait for the next onAddSendMsg matching peer so sendMsg gets the real NTQQ msgId */
@@ -101,7 +113,7 @@ class EventTranslator {
   }
 
   get selfId() {
-    return Number(this.bridge.selfInfo.uin) || 0;
+    return Number(this.bridge.eventUin ?? this.bridge.selfInfo.uin) || 0;
   }
 
   /** Create a short int32 message ID from NTQQ's string msgId */
@@ -637,14 +649,25 @@ class EventTranslator {
    * Wait for an onProfileSimpleChanged event containing the given UID.
    * Returns a Promise that resolves with the profile data or rejects on timeout.
    */
-  waitForProfile(uid, timeoutMs = 5000) {
+  waitForProfile(uid, timeoutMs = 5000, request) {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this._pendingProfileReqs.delete(uid);
-        reject(new Error("profile lookup timeout"));
-      }, timeoutMs);
+      const entry = { resolve, timer: null };
+      const fail = (error) => {
+        const list = this._pendingProfileReqs.get(uid);
+        const index = list?.indexOf(entry) ?? -1;
+        if (index < 0) return;
+        clearTimeout(entry.timer);
+        list.splice(index, 1);
+        if (!list.length) this._pendingProfileReqs.delete(uid);
+        reject(error);
+      };
+      entry.timer = setTimeout(() => fail(new Error("profile lookup timeout")), timeoutMs);
       if (!this._pendingProfileReqs.has(uid)) this._pendingProfileReqs.set(uid, []);
-      this._pendingProfileReqs.get(uid).push({ resolve, timer });
+      this._pendingProfileReqs.get(uid).push(entry);
+      if (request) {
+        try { Promise.resolve(request()).catch(fail); }
+        catch (error) { fail(error); }
+      }
     });
   }
 

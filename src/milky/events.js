@@ -8,10 +8,10 @@ const { ntToMilky } = require("./message");
  * Milky event envelope: { event_type, time, self_id, data }
  */
 class MilkyEventTranslator {
-  constructor(bridge) {
+  constructor(bridge, lastMessageId = 0) {
     this.bridge = bridge;
     // message_seq counter (int64 range, exposed as number)
-    this._seqCounter = 0;
+    this._seqCounter = lastMessageId;
     this._msgIdToSeq = new Map(); // NTQQ msgId -> seq
     this._seqToMsgId = new Map(); // seq -> NTQQ msgId
     this._msgCache = new Map(); // seq -> msg data
@@ -28,6 +28,16 @@ class MilkyEventTranslator {
     this._buddyListInitialized = false;
     // Pending outbound sendMsg waiters: "chatType:peerUid" -> [{ resolve, timer }]
     this._pendingSendReqs = new Map();
+  }
+
+  close() {
+    for (const entries of this._pendingSendReqs.values()) {
+      for (const entry of entries) {
+        clearTimeout(entry.timer);
+        entry.resolve(null);
+      }
+    }
+    this._pendingSendReqs.clear();
   }
 
   waitForSendMsg(peer, timeoutMs = 5000) {
@@ -58,7 +68,7 @@ class MilkyEventTranslator {
   }
 
   get selfId() {
-    return String(this.bridge.selfInfo.uin || "0");
+    return String((this.bridge.eventUin ?? this.bridge.selfInfo.uin) || "0");
   }
 
   createSeq(msgId) {

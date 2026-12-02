@@ -21,7 +21,7 @@
 
 ## 简介
 
-Waylay 是一个轻量级的 NTQQ 无头桥接工具，使用纯 JavaScript 编写，内置 OneBot v11 协议支持。它直接加载 QQ 的 `wrapper.node` 原生模块与 QQ 内核通信，适合追求简洁部署和低资源占用的场景。
+Waylay 在 Linux QQ 的 Electron 进程中通过 `wrapper.node` 连接 QQ 内核，为机器人框架提供 OneBot v11 和 Milky 接口。两种运行模式共用镜像、协议端口和 Web 控制台。
 
 ## 项目特点
 
@@ -29,10 +29,10 @@ Waylay 是一个轻量级的 NTQQ 无头桥接工具，使用纯 JavaScript 编�
 - **快速查询** — 基于事件驱动的内存缓存，读操作亚毫秒级响应
 - **非阻塞 I/O** — 媒体下载、音视频探测全部异步，不阻塞消息收发
 - **简洁架构** — 直接调用 `wrapper.node`，无额外抽象层
-- **低资源占用** — 单进程运行，无额外 WebUI / 数据库 / 日志框架开销
+- **独立模式** — Waylay 初始化内核并管理会话，适合轻量部署
 - **多协议** — 同时支持 OneBot v11 和 Milky 协议，兼容更多框架
 - **开箱即用** — Docker 一键部署，直连 Yunzai / Koishi 等主流框架
-- **快速登录** — 支持 QQ 号快速登录，容器重启免扫码
+- **快速登录** — 可在重启时使用 QQ 已保存的登录凭据
 - **LLOneBot 兼容** — 同时提供 LLOneBot 兼容的 WebSocket 协议（端口 13000）
 - **Web 控制台** — 内置 Waylay 设计系统的浏览器面板（落地页 + 文档 + 登录二维码 + `/api/status` 实时状态），无需额外服务
 
@@ -42,11 +42,14 @@ Waylay 是一个轻量级的 NTQQ 无头桥接工具，使用纯 JavaScript 编�
 Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node ←→ QQ 服务器
 ```
 
-1. 在 QQ 的 Electron 进程中运行（补丁 `package.json` 入口点）
-2. 直接加载 NTQQ 的 `wrapper.node` 原生模块
-3. 初始化 QQ 内核、处理登录（扫码或快速登录）
-4. 注册内核事件监听（消息、群组、好友等）
-5. 对外暴露 OneBot v11 WebSocket（端口 3001）和 Bridge WebSocket（端口 13000）
+| `WAYLAY_MODE` | 登录与会话 |
+|---|---|
+| `standalone`（默认） | Waylay 加载内核，初始化引擎和会话，并管理连接及断线清理。 |
+| `desktop` | 在 Xvfb 中启动完整 Linux QQ 桌面客户端。QQ 管理引擎、会话和票据刷新。Waylay 在确认当前账号且消息、好友、群和资料服务就绪后注册监听。无法确认当前账号时，控制台提供二维码供用户确认。 |
+
+两种模式都支持扫码、快捷登录和会话状态检测。使用本仓库的 Compose 配置时，可在 `.env` 中设置 `WAYLAY_MODE=desktop` 后运行 `docker compose up -d`。直接启动 Electron 时可用 `--mode=desktop` 覆盖环境变量。首页和 `GET /api/status` 均显示实际运行模式。
+
+普通踢线或鉴权失效后，即使设置了 `AUTO_RELOGIN=false`，桌面模式仍可在 QQ 自行登录后重新接入。安全踢线会暂停恢复，直到用户手动请求新二维码并完成登录。
 
 ## Web 控制台
 
@@ -55,15 +58,23 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node ←�
 | 路径 | 说明 |
 |------|------|
 | `GET /` | 落地页：品牌 / 实时状态 / 架构 / 延迟对比表（浏览器请求 → HTML，其它请求 → JSON） |
-| `GET /qrcode` | 登录壳层：嵌入二维码 + 状态徽标，自动轮询登录态（curl/脚本仍返回原始 PNG） |
-| `GET /qrcode.png` | 始终返回原始 QR 图片，便于脚本消费 |
-| `GET /api/status` | 实时状态 JSON：版本、运行时长、登录信息、各协议适配器与连接数 |
+| `GET /qrcode` | 浏览器打开登录页，可在此手动刷新二维码。请求原始图片时与 `/qrcode.png` 相同。 |
+| `GET /qrcode.png` | 返回本次登录的 PNG。二维码未生成、已失效或账号已登录时返回 404。 |
+| `GET /api/refresh-qr` | 手动请求新二维码。请求被接受时返回 200 和 `{"ok":true}`，当前无法请求时返回 503 和 `{"ok":false}`。新图片到达后 `qrcode_available` 变为 `true`。 |
+| `GET /api/status` | 返回运行模式、登录和会话状态、离线原因、最近的本地检测结果，以及各适配器的连接数。 |
 | `GET /docs` | 302 重定向到外部文档站（默认 `https://waylay-wiki.micuks.click/`，可用 `WAYLAY_WIKI_URL` 覆盖） |
 | `GET /static/*` `GET /assets/*` | 设计系统 CSS/JS/SVG 静态资源 |
 
 > 完整的指南、协议参考、API 列表、对接框架等长篇文档不放在本控制台里，统一交给 [waylay-wiki.micuks.click](https://waylay-wiki.micuks.click/) 维护，避免双份内容漂移。本控制台只承载和"当前实例"绑定的运营信息。
 
-界面默认中文 (`zh`)；标头按钮可切换中 / 英 (`zh` / `en`)，浅色 (Parchment) / 深色 (Obsidian) 主题同样跟随系统偏好或手动切换，所有偏好都写入 `localStorage`。URL 上加 `?lang=en` / `?theme=dark` 可强制。
+界面按浏览器语言选择中文或英文，其他语言默认中文。页首可切换语言和明暗主题，偏好保存在 `localStorage`。也可通过 `?lang=en` 或 `?theme=dark` 指定。
+
+### 如何解读状态
+
+- `status: "ok"` 表示 HTTP 服务可以响应。`logged_in` 表示内核已确认登录账号，`session_ready` 表示该账号的会话可用。扫码成功后，两者可能短暂为 `true` 和 `false`。判断在线请同时检查这两个字段和空的 `offline_reason`。OneBot 的 `get_status` 和心跳也使用会话就绪状态。
+- `offline_reason` 包括 `msf_disconnected`（MSF 断开超过宽限期）、`liveness_probe_failed`（连续检测失败）、`msf_auth_invalid`（鉴权失效）和 `security_kick`（安全踢线）。安全踢线会暂停自动重登。在 QQ 中完成必要的确认后，可在登录页手动请求新码并扫码。
+- `liveness.enabled` 表示是否启用定时检测。`last_result` 为 `ok`、`failed` 或 `unknown`（读数不足），首次检测前为 `null`。`msf_status` 为最近观测到的 MSF 状态，`1` 表示已连接，`null` 表示尚无读数。`last_check_at` 和 `last_ok_at` 是最近检测及成功的 Unix 毫秒时间戳，`0` 表示尚无记录。`consecutive_failures` 和 `last_error` 记录连续失败次数和错误详情。检测读取客户端本地服务，未取得有效读数时不会更新成功时间。
+- `qrcode_refreshable` 表示可以手动请求二维码，`qrcode_available` 表示当前可取图。轮询状态及图片均为只读操作。
 
 ### 界面预览
 
@@ -83,8 +94,9 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node ←�
 ### 方式一：Docker Hub 一键拉取（推荐）
 
 ```bash
-docker run -d --name waylay --privileged \
+docker run -d --name waylay \
   -p 13000:13000 -p 3001:3001 \
+  -e ONEBOT_WS_PORT=3001 \
   micuks/waylay:latest
 ```
 
@@ -93,13 +105,13 @@ docker run -d --name waylay --privileged \
 带参数启动（快速登录 + 反向 WS）：
 
 ```bash
-docker run -d --name waylay --privileged \
+docker run -d --name waylay \
   -p 13000:13000 -p 3001:3001 \
   -e AUTO_LOGIN_QQ=123456789 \
   -e ONEBOT_WS_PORT=3001 \
   -e 'ONEBOT_WS_REVERSE_URLS=["ws://host.docker.internal:2536/OneBotv11"]' \
   --add-host=host.docker.internal:host-gateway \
-  -v waylay_qq:/root/.config/QQ \
+  -v waylay_qq:/home/node/.config/QQ \
   micuks/waylay:latest
 ```
 
@@ -122,7 +134,7 @@ curl -fsSL https://raw.githubusercontent.com/Micuks/waylay-qq-bridge/master/inst
 ```bash
 sudo systemctl start waylay    # 启动
 sudo systemctl enable waylay   # 开机自启
-curl http://localhost:13000/qrcode  # 查看登录二维码
+curl -fsS http://localhost:13000/api/status  # 查看当前实例状态
 journalctl -u waylay -f        # 查看日志
 ```
 
@@ -131,6 +143,7 @@ journalctl -u waylay -f        # 查看日志
 ```bash
 git clone https://github.com/Micuks/waylay-qq-bridge.git
 cd waylay-qq-bridge
+# 在 docker-compose.yml 中启用 build: . 并注释 image 行
 docker compose up -d --build
 ```
 
@@ -138,7 +151,7 @@ docker compose up -d --build
 
 ### 快速登录
 
-设置环境变量 `AUTO_LOGIN_QQ` 为你的 QQ 号即可跳过扫码：
+设置 `AUTO_LOGIN_QQ` 为 QQ 号后，Waylay 可用该账号已保存的凭据尝试快捷登录。需要扫码时打开 `/qrcode`。
 
 ```yaml
 environment:
@@ -149,10 +162,14 @@ environment:
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
+| `WAYLAY_MODE` | `standalone` | `standalone` 由 Waylay 初始化内核，`desktop` 连接桌面客户端管理的会话 |
 | `BRIDGE_PORT` | `13000` | Bridge WebSocket/HTTP 端口 |
 | `BRIDGE_HOST` | `0.0.0.0` | 监听地址 |
 | `AUTO_LOGIN_QQ` | — | 快速登录 QQ 号 |
-| `AUTO_RELOGIN` | `true` | 普通踢线后自动重登（风控/安全踢线时会自动暂停，防死循环） |
+| `AUTO_RELOGIN` | `true` | 普通踢线 / MSF 鉴权失效后自动重登或刷新二维码（风控/安全踢线时会自动暂停，防死循环） |
+| `LIVENESS_CHECK_INTERVAL_MS` | `30000` | 本地会话检测间隔（毫秒）。`0` 关闭定时检测，内核事件继续更新状态。 |
+| `LIVENESS_FAIL_THRESHOLD` | `2` | 连续检测失败次数达到此值时标记离线，最小为 1。 |
+| `MSF_DISCONNECT_GRACE_MS` | `60000` | 收到 MSF 断开事件后等待恢复的时间（毫秒），`0` 表示无宽限期。 |
 | `DEVICE_NAME` | 容器/宿主机 `hostname` | 上报给 QQ 的设备名称（覆盖 `hostName` / `devName`） |
 | `WAYLAY_HOSTNAME` | `linux-desktop` | Docker Compose 容器主机名（避免默认上报 `waylay`） |
 | `WAYLAY_MAC_ADDRESS` | `02:42:ac:11:00:52` | Docker Compose 固定容器 MAC（重建容器保持快速登录有效） |
@@ -356,7 +373,7 @@ Waylay 同时支持 Milky 协议，提供 HTTP API + WebSocket/SSE 事件推送�
 设置 `MILKY_HTTP_PORT` 环境变量即可启用：
 
 ```bash
-docker run -d --name waylay --privileged \
+docker run -d --name waylay \
   -p 13000:13000 -p 3001:3001 -p 8082:8082 \
   -e ONEBOT_WS_PORT=3001 \
   -e MILKY_HTTP_PORT=8082 \

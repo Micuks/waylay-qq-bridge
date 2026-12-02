@@ -86,7 +86,7 @@ send_group_msg          403.0ms</pre>
       <div class="wl-hero-section__badges">
         <span class="wl-badge">Apache-2.0</span>
         <span class="wl-badge" data-i18n="hero.badges.node">Node ≥18</span>
-        <span class="wl-badge" data-status="qq_version">QQ 3.2.36</span>
+        <span class="wl-badge" data-status="qq_version">QQ</span>
         <span class="wl-badge wl-badge--accent">OneBot v11</span>
         <span class="wl-badge wl-badge--accent">Milky v1</span>
         <span class="wl-badge wl-badge--ok" data-i18n="hero.badges.deps">依赖 · 1 (ws)</span>
@@ -98,6 +98,7 @@ send_group_msg          403.0ms</pre>
   <section class="wl-section">
     <span class="wl-micro" data-i18n="status.micro">实时状态 · 每 4 秒轮询</span>
     <h2 data-i18n="status.h">Bridge 状态</h2>
+    <p data-status-error hidden role="status" data-i18n="status.unavailable">无法读取实例状态</p>
     <div class="wl-status-grid">
       <div class="wl-card wl-card--flush">
         <div class="wl-card__header">
@@ -107,9 +108,23 @@ send_group_msg          403.0ms</pre>
         <div style="padding: 4px 16px 12px">
           <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.version">版本</span><span class="wl-status-row__value" data-status="version">—</span></div>
           <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.uptime">运行时长</span><span class="wl-status-row__value" data-status="uptime">—</span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.mode">运行模式</span><span class="wl-status-row__value" data-status="mode">—</span></div>
           <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.login">登录态</span><span class="wl-status-row__value" data-status="login">—</span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.ready">会话</span><span class="wl-status-row__value" data-status="session_ready">—</span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.reason">离线原因</span><span class="wl-status-row__value" data-status="offline_reason">—</span></div>
           <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.bport">Bridge 端口</span><span class="wl-status-row__value" data-status="bridge_port">—</span></div>
           <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.wsclients">WS 客户端</span><span class="wl-status-row__value" data-status="ws_clients">—</span></div>
+        </div>
+      </div>
+      <div class="wl-card wl-card--flush">
+        <div class="wl-card__header"><span data-i18n="status.liveness">会话检测</span></div>
+        <div style="padding: 4px 16px 12px">
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.probe">定时检测</span><span class="wl-status-row__value" data-status="probe">—</span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.msf">MSF 状态</span><span class="wl-status-row__value" data-status="msf_status">—</span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.checked">上次检测</span><span class="wl-status-row__value" data-status="last_check_at">—</span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.ok">上次成功</span><span class="wl-status-row__value" data-status="last_ok_at">—</span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.failures">连续失败</span><span class="wl-status-row__value" data-status="consecutive_failures">—</span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.error">上次错误</span><span class="wl-status-row__value" data-status="last_error">—</span></div>
         </div>
       </div>
       <div class="wl-card wl-card--flush">
@@ -162,7 +177,7 @@ wrapper.node (NTQQ native module)
 QQ Server</pre>
     </div>
     <p data-i18n="arch.body">
-      Waylay 在 QQ 的 Electron 进程中运行（补丁入口点），直接加载 wrapper.node，并在 WebSocket 端口上暴露 OneBot v11 + Milky。无内存注入，无协议重写，无浏览器侧 UI。
+      Waylay 在 QQ 的 Electron 进程中提供 OneBot v11 和 Milky 接口。独立模式由 Waylay 初始化内核，桌面模式由 QQ 客户端管理登录和会话。
     </p>
   </section>
 

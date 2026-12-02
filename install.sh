@@ -46,7 +46,7 @@ echo "[1/6] Installing system dependencies..."
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   ca-certificates curl git \
-  xvfb dbus x11-utils \
+  xvfb xauth dbus x11-utils \
   libglib2.0-0 libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
   libdrm2 libgtk-3-0 libgbm1 libasound2 libxcomposite1 libxdamage1 \
   libxfixes3 libxrandr2 libxkbcommon0 libpango-1.0-0 libcairo2 \
@@ -119,14 +119,15 @@ node -e "
 "
 
 # --- Create systemd service ---
-cat > /etc/systemd/system/waylay.service << 'UNIT'
+install_path=$(pwd -P)
+cat > /etc/systemd/system/waylay.service <<UNIT
 [Unit]
 Description=Waylay QQ Bridge
 After=network.target
 
 [Service]
 Type=simple
-Environment=DISPLAY=:99
+Environment=WAYLAY_DIR=.
 Environment=LIBGL_ALWAYS_SOFTWARE=1
 Environment=BRIDGE_PORT=13000
 Environment=BRIDGE_HOST=0.0.0.0
@@ -135,9 +136,8 @@ Environment=ONEBOT_WS_HOST=0.0.0.0
 Environment=ONEBOT_WS_REVERSE_URLS=[]
 Environment=ONEBOT_TOKEN=
 Environment=QQ_APP_DIR=/opt/QQ/resources/app
-WorkingDirectory=/opt/waylay
-ExecStartPre=/usr/bin/Xvfb :99 -screen 0 1280x720x24 -ac +extension GLX -noreset
-ExecStart=/usr/bin/dbus-run-session /opt/QQ/qq --no-sandbox --disable-gpu --disable-software-rasterizer --in-process-gpu
+WorkingDirectory=${install_path//%/%%}
+ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX -noreset" /usr/bin/dbus-run-session /opt/QQ/qq --no-sandbox --disable-gpu --disable-software-rasterizer --in-process-gpu
 Restart=on-failure
 RestartSec=5
 

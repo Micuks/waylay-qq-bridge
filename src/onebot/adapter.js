@@ -1,10 +1,12 @@
 "use strict";
 
 const { WebSocketServer, WebSocket } = require("ws");
+const { mapReplacer, sendWebSocket } = require("../transport");
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { handlers } = require("./actions");
+const { runAction, GroupMemberPreload } = require("../adapter-session");
 const { EventTranslator } = require("./events");
 const { setFileProxyBase, getImageFilePath } = require("./message");
 const { VERSION } = require("../version");
@@ -21,6 +23,7 @@ class OneBotAdapter {
     this.config = config;
     this.bridge = bridge;
     this.eventTranslator = new EventTranslator(bridge);
+    this.memberPreload = new GroupMemberPreload(this, "preload_");
 
     // Forward WS server
     this.httpServer = null;
@@ -47,7 +50,7 @@ class OneBotAdapter {
 
     // Connect reverse WS if configured
     if (this.config.wsReverseUrls?.length) {
-      for (const url of this.config.wsReverseUrls) {
+      for (const url of new Set(this.config.wsReverseUrls)) {
         this._connectReverseWS(url);
       }
     }
@@ -75,8 +78,10 @@ class OneBotAdapter {
       // Check token if configured
       if (this.config.token) {
         const auth = req.headers.authorization;
-        const query = new URL(req.url, "http://localhost").searchParams;
-        const token = auth?.replace("Bearer ", "") || query.get("access_token");
+        let token = auth?.replace("Bearer ", "");
+        if (!token) {
+          try { token = new URL(req.url, "http://localhost").searchParams.get("access_token"); } catch {}
+        }
         if (token !== this.config.token) {
           console.warn("[onebot] Forward WS: auth failed");
           ws.close(1008, "Unauthorized");
@@ -112,7 +117,9 @@ class OneBotAdapter {
 
   /** Serve a cached image file by key (md5.ext), waiting for NTQQ download if needed */
   async _serveFile(req, res) {
-    const key = decodeURIComponent(req.url.slice(6)); // strip "/file/"
+    let key;
+    try { key = decodeURIComponent(req.url.slice(6)); }
+    catch { res.writeHead(400); return res.end("Bad file path"); }
 
     // Try to find the file, waiting up to 10s for NTQQ download to complete
     let filePath = getImageFilePath(key);
@@ -147,17 +154,23 @@ class OneBotAdapter {
   // ---- Reverse WebSocket Client ----
 
   _connectReverseWS(url) {
-    console.log(`[onebot] Connecting reverse WS to ${url}...`);
-
     const headers = {};
     if (this.config.token) {
       headers.Authorization = `Bearer ${this.config.token}`;
     }
 
-    const ws = new WebSocket(url, { headers });
+    let ws, origin;
+    try {
+      origin = new URL(url).origin;
+      ws = new WebSocket(url, { headers });
+    } catch {
+      console.warn("[onebot] Invalid reverse WebSocket URL");
+      return;
+    }
+    console.log(`[onebot] Connecting reverse WS to ${origin}...`);
 
     ws.on("open", () => {
-      console.log(`[onebot] Reverse WS connected to ${url}`);
+      console.log(`[onebot] Reverse WS connected to ${origin}`);
       this.reverseClients.set(url, ws);
       this._sendLifecycle(ws);
     });
@@ -165,14 +178,14 @@ class OneBotAdapter {
     ws.on("message", (raw) => this._handleMessage(ws, raw));
 
     ws.on("close", () => {
-      console.log(`[onebot] Reverse WS disconnected from ${url}`);
+      console.log(`[onebot] Reverse WS disconnected from ${origin}`);
       this.reverseClients.delete(url);
       // Auto reconnect
       setTimeout(() => this._connectReverseWS(url), 5000);
     });
 
     ws.on("error", (e) => {
-      console.error(`[onebot] Reverse WS error (${url}):`, e.message);
+      console.error(`[onebot] Reverse WS error (${origin}):`, e.code || e.name);
       this.reverseClients.delete(url);
     });
   }
@@ -188,13 +201,11 @@ class OneBotAdapter {
     }
 
     // API request from Yunzai
-    if (msg.action) {
-      console.log(`[onebot] <- action: ${msg.action} echo: ${msg.echo}`);
+    if (typeof msg?.action === "string") {
+      console.log("[onebot] <- action:", msg.action);
       try {
         const response = await this._handleAction(msg.action, msg.params || {}, msg.echo);
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify(response, mapReplacer));
-        }
+        sendWebSocket(ws, JSON.stringify(response, mapReplacer));
         if (response.retcode !== 0) {
           console.log(`[onebot] -> ${msg.action} failed: ${response.msg}`);
         }
@@ -205,14 +216,14 @@ class OneBotAdapter {
   }
 
   async _handleAction(action, params, echo) {
-    const handler = handlers[action];
+    const handler = Object.hasOwn(handlers, action) && handlers[action];
     if (!handler) {
       console.warn(`[onebot] Unknown action: ${action}`);
       return { status: "failed", retcode: 1404, msg: "不支持的 API", data: null, echo };
     }
 
     try {
-      const data = await handler(params, this.bridge, this.eventTranslator);
+      const data = await runAction(this, handler, params);
       return { status: "ok", retcode: 0, data, echo };
     } catch (e) {
       console.error(`[onebot] Action ${action} error:`, e.message);
@@ -229,21 +240,16 @@ class OneBotAdapter {
       this._broadcast(event);
     }
     // Pre-populate member cache once the group list arrives
-    if (!this._memberPreloaded && listenerName === "nodeIKernelGroupListener" && eventName === "onGroupListUpdate") {
-      this._memberPreloaded = true;
-      setTimeout(() => this._preloadGroupMembers(), 2000);
+    if (listenerName === "nodeIKernelGroupListener" && eventName === "onGroupListUpdate") {
+      this.memberPreload.schedule();
     }
   }
 
   _broadcast(event) {
     const payload = JSON.stringify(event, mapReplacer);
 
-    for (const ws of this.forwardClients) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(payload);
-    }
-    for (const [, ws] of this.reverseClients) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(payload);
-    }
+    for (const ws of this.forwardClients) sendWebSocket(ws, payload);
+    for (const ws of this.reverseClients.values()) sendWebSocket(ws, payload);
   }
 
   // ---- Lifecycle / Heartbeat ----
@@ -251,14 +257,12 @@ class OneBotAdapter {
   _sendLifecycle(ws) {
     const event = {
       time: Math.floor(Date.now() / 1000),
-      self_id: Number(this.bridge.selfInfo.uin) || 0,
+      self_id: Number(this.bridge.eventUin ?? this.bridge.selfInfo.uin) || 0,
       post_type: "meta_event",
       meta_event_type: "lifecycle",
       sub_type: "connect",
     };
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(event));
-    }
+    sendWebSocket(ws, JSON.stringify(event));
   }
 
   _sendHeartbeat() {
@@ -267,7 +271,7 @@ class OneBotAdapter {
       : Boolean(this.bridge.session);
     const event = {
       time: Math.floor(Date.now() / 1000),
-      self_id: Number(this.bridge.selfInfo.uin) || 0,
+      self_id: Number(this.bridge.eventUin ?? this.bridge.selfInfo.uin) || 0,
       post_type: "meta_event",
       meta_event_type: "heartbeat",
       interval: 30000,
@@ -283,42 +287,21 @@ class OneBotAdapter {
   notifyLogin() {
     const event = {
       time: Math.floor(Date.now() / 1000),
-      self_id: Number(this.bridge.selfInfo.uin) || 0,
+      self_id: Number(this.bridge.eventUin ?? this.bridge.selfInfo.uin) || 0,
       post_type: "meta_event",
       meta_event_type: "lifecycle",
       sub_type: "connect",
     };
     this._broadcast(event);
-    this._memberPreloaded = false;
+    this.memberPreload.schedule();
   }
 
-  /** Fetch member lists for all groups to populate the @ resolution cache */
-  async _preloadGroupMembers() {
-    if (!this.bridge.session) return;
-    try {
-      const groups = this.eventTranslator.getGroupList();
-      const groupService = this.bridge.session.getGroupService();
-      for (const g of groups) {
-        try {
-          const sceneId = groupService.createMemberListScene(g.groupCode, `preload_${g.groupCode}`);
-          await groupService.getNextMemberList(sceneId, undefined, 3000);
-          try { groupService.destroyMemberListScene(sceneId); } catch {}
-        } catch {}
-      }
-      console.log(`[onebot] Preloaded member lists for ${groups.length} groups`);
-    } catch (e) {
-      console.warn("[onebot] Failed to preload group members:", e.message);
-    }
+  resetSession() {
+    this.memberPreload.reset();
+    const previous = this.eventTranslator;
+    previous.close();
+    this.eventTranslator = new EventTranslator(this.bridge, previous._msgIdCounter);
   }
-}
-
-function mapReplacer(key, value) {
-  if (value instanceof Map) {
-    const obj = {};
-    for (const [k, v] of value) obj[k] = v;
-    return obj;
-  }
-  return value;
 }
 
 module.exports = { OneBotAdapter };

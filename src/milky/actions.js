@@ -1,5 +1,7 @@
 "use strict";
 
+const { fetchMemberPage } = require("../adapter-session");
+
 const fs = require("fs");
 const path = require("path");
 const { milkyToNt } = require("./message");
@@ -105,9 +107,7 @@ handlers.get_group_info = async (params, bridge, eventTranslator) => {
 async function fetchGroupMembersAndWait(bridge, groupId, eventTranslator) {
   const groupService = bridge.session.getGroupService();
   try {
-    const sceneId = groupService.createMemberListScene(groupId, `milky_fetch_${Date.now()}`);
-    await groupService.getNextMemberList(sceneId, undefined, 3000);
-    try { groupService.destroyMemberListScene(sceneId); } catch {}
+    await fetchMemberPage(groupService, groupId, `milky_fetch_${Date.now()}`);
   } catch {}
   await new Promise(r => setTimeout(r, 500));
 }

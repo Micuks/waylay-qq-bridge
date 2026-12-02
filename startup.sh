@@ -9,7 +9,7 @@ export LIBGL_ALWAYS_SOFTWARE=1
 # Bridge config via environment
 export BRIDGE_PORT="${BRIDGE_PORT:-13000}"
 export BRIDGE_HOST="${BRIDGE_HOST:-0.0.0.0}"
-export QQ_APP_DIR="/opt/QQ/resources/app"
+export QQ_APP_DIR="${QQ_APP_DIR:-/opt/QQ/resources/app}"
 
 # --- Ensure persistent machine-id (for stable NTQQ device identity across rebuilds) ---
 MACHINE_ID_FILE="${HOME}/.config/QQ/.machine-id"
@@ -51,4 +51,4 @@ exec dbus-run-session /opt/QQ/qq \
     --no-sandbox \
     --disable-gpu \
     --disable-software-rasterizer \
-    --in-process-gpu
+    --in-process-gpu "$@"

@@ -1,40 +1,51 @@
 "use strict";
 
 const { Bridge } = require("./bridge");
-const { BridgeServer } = require("./server");
-const { OneBotAdapter } = require("./onebot/adapter");
-const { MilkyAdapter } = require("./milky/adapter");
+const { resolveMode } = require("./mode");
 const { VERSION } = require("./version");
 
 // --- Parse CLI arguments and environment ---
 
-function parseConfig() {
+function parseNonNegativeInt(raw, fallback) {
+  if (raw == null || !/^\d+$/.test(String(raw).trim())) return fallback;
+  const n = Number(raw);
+  // Node converts overflowing timer intervals into one-millisecond intervals.
+  return Number.isSafeInteger(n) && n <= 0x7fffffff ? n : fallback;
+}
+
+function parseConfig(argv = process.argv, env = process.env) {
   const config = {
-    port: parseInt(process.env.BRIDGE_PORT || "13000"),
-    host: process.env.BRIDGE_HOST || "0.0.0.0",
-    quickLoginQQ: process.env.AUTO_LOGIN_QQ || "",
+    mode: resolveMode(argv, env),
+    port: parseInt(env.BRIDGE_PORT || "13000"),
+    host: env.BRIDGE_HOST || "0.0.0.0",
+    quickLoginQQ: env.AUTO_LOGIN_QQ || "",
     // Auto re-login after being kicked offline (default on; set AUTO_RELOGIN=false to disable,
     // e.g. if it causes a tug-of-war with another PC-slot login). Security/risk kicks always
     // pause auto-relogin regardless of this flag.
-    autoRelogin: process.env.AUTO_RELOGIN !== "false",
+    autoRelogin: String(env.AUTO_RELOGIN ?? "").trim().toLowerCase() !== "false",
     // Device name reported to QQ (login hostName + deviceInfo.devName). Defaults to os.hostname().
-    deviceName: process.env.DEVICE_NAME || "",
-    qqResourceAppDir: process.env.QQ_APP_DIR || "/opt/QQ/resources/app",
+    deviceName: env.DEVICE_NAME || "",
+    qqResourceAppDir: env.QQ_APP_DIR || "/opt/QQ/resources/app",
+
+    // Active session liveness watchdog (local MSF / kernel status check; 0 disables)
+    livenessCheckIntervalMs: parseNonNegativeInt(env.LIVENESS_CHECK_INTERVAL_MS, 30000),
+    livenessFailThreshold: Math.max(1, parseNonNegativeInt(env.LIVENESS_FAIL_THRESHOLD, 2)),
+    msfDisconnectGraceMs: parseNonNegativeInt(env.MSF_DISCONNECT_GRACE_MS, 60000),
 
     // OneBot v11 config
-    onebotWsPort: parseInt(process.env.ONEBOT_WS_PORT || "0"),
-    onebotWsHost: process.env.ONEBOT_WS_HOST || "0.0.0.0",
-    onebotWsReverseUrls: parseJsonArray(process.env.ONEBOT_WS_REVERSE_URLS || ""),
-    onebotToken: process.env.ONEBOT_TOKEN || "",
+    onebotWsPort: parseInt(env.ONEBOT_WS_PORT || "0"),
+    onebotWsHost: env.ONEBOT_WS_HOST || "0.0.0.0",
+    onebotWsReverseUrls: parseJsonArray(env.ONEBOT_WS_REVERSE_URLS || ""),
+    onebotToken: env.ONEBOT_TOKEN || "",
 
     // Milky protocol config
-    milkyPort: parseInt(process.env.MILKY_HTTP_PORT || "0"),
-    milkyHost: process.env.MILKY_HOST || "0.0.0.0",
-    milkyToken: process.env.MILKY_TOKEN || "",
-    milkyWebhookUrls: parseJsonArray(process.env.MILKY_WEBHOOK_URLS || ""),
+    milkyPort: parseInt(env.MILKY_HTTP_PORT || "0"),
+    milkyHost: env.MILKY_HOST || "0.0.0.0",
+    milkyToken: env.MILKY_TOKEN || "",
+    milkyWebhookUrls: parseJsonArray(env.MILKY_WEBHOOK_URLS || ""),
   };
 
-  for (const arg of process.argv) {
+  for (const arg of argv) {
     if (arg.startsWith("--port=")) config.port = parseInt(arg.split("=")[1]);
     if (arg.startsWith("--host=")) config.host = arg.split("=")[1];
     if (arg.startsWith("--qq-app-dir=")) config.qqResourceAppDir = arg.split("=")[1];
@@ -65,13 +76,14 @@ function parseJsonArray(str) {
   }
 }
 
-module.exports = { parseConfig };
-
-async function main() {
-  const config = parseConfig();
+async function start(boot) {
+  const { BridgeServer } = require("./server");
+  const { OneBotAdapter } = require("./onebot/adapter");
+  const { MilkyAdapter } = require("./milky/adapter");
+  const config = { ...parseConfig(), ...boot };
 
   console.log(`=== waylay v${VERSION} ===`);
-  console.log(`[main] Config:`, JSON.stringify(config, null, 2));
+  console.log(`[main] Mode: ${config.mode}, bridge: ${config.host}:${config.port}`);
 
   const bridge = new Bridge(config);
 
@@ -121,7 +133,10 @@ async function main() {
   console.log("[main] Bridge is running. Waiting for QQ login...");
 }
 
-main().catch((e) => {
-  console.error("[main] Fatal error:", e);
-  process.exit(1);
-});
+module.exports = { parseConfig, start };
+if (require.main === module) {
+  start().catch((e) => {
+    console.error("[main] Fatal error:", e);
+    process.exit(1);
+  });
+}

@@ -1,8 +1,10 @@
 "use strict";
 
 const http = require("http");
-const { WebSocketServer, WebSocket } = require("ws");
+const { WebSocketServer } = require("ws");
+const { mapReplacer, sendWebSocket } = require("../transport");
 const { handlers } = require("./actions");
+const { runAction, GroupMemberPreload } = require("../adapter-session");
 const { MilkyEventTranslator } = require("./events");
 
 /**
@@ -19,12 +21,12 @@ class MilkyAdapter {
     this.config = config;
     this.bridge = bridge;
     this.eventTranslator = new MilkyEventTranslator(bridge);
+    this.memberPreload = new GroupMemberPreload(this, "milky_preload_");
 
     this.httpServer = null;
     this.wss = null;
     this.sseClients = new Set(); // SSE response objects
     this.wsClients = new Set(); // WebSocket connections
-    this._memberPreloaded = false;
   }
 
   async start() {
@@ -47,12 +49,12 @@ class MilkyAdapter {
     });
 
     this.httpServer.on("upgrade", (req, socket, head) => {
-      const url = new URL(req.url, "http://localhost");
-      if (url.pathname !== "/event") {
+      const url = requestUrl(req);
+      if (url?.pathname !== "/event") {
         socket.destroy();
         return;
       }
-      if (!this._checkAuth(req)) {
+      if (!this._checkAuth(req, url)) {
         socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
         socket.destroy();
         return;
@@ -85,13 +87,16 @@ class MilkyAdapter {
       return;
     }
 
-    if (!this._checkAuth(req)) {
+    const url = requestUrl(req);
+    if (!url) {
+      res.writeHead(400);
+      return res.end("Bad path");
+    }
+    if (!this._checkAuth(req, url)) {
       res.writeHead(401, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ status: "failed", retcode: 1403, data: null }));
       return;
     }
-
-    const url = new URL(req.url, "http://localhost");
 
     // SSE event stream
     if (req.method === "GET" && url.pathname === "/event") {
@@ -101,7 +106,9 @@ class MilkyAdapter {
 
     // API call
     if (req.method === "POST" && url.pathname.startsWith("/api/")) {
-      this._handleApiCall(req, res, url);
+      this._handleApiCall(req, res, url).catch((e) => {
+        if (!res.destroyed) res.destroy(e);
+      });
       return;
     }
 
@@ -127,7 +134,7 @@ class MilkyAdapter {
     this.sseClients.add(res);
     console.log("[milky] SSE client connected");
 
-    req.on("close", () => {
+    res.once("close", () => {
       this.sseClients.delete(res);
       console.log("[milky] SSE client disconnected");
     });
@@ -152,7 +159,7 @@ class MilkyAdapter {
 
     console.log(`[milky] <- api: ${action}`);
 
-    const handler = handlers[action];
+    const handler = Object.hasOwn(handlers, action) && handlers[action];
     if (!handler) {
       console.warn(`[milky] Unknown action: ${action}`);
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -161,7 +168,7 @@ class MilkyAdapter {
     }
 
     try {
-      const data = await handler(params, this.bridge, this.eventTranslator);
+      const data = await runAction(this, handler, params);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ status: "ok", retcode: 0, data }, mapReplacer));
     } catch (e) {
@@ -173,10 +180,9 @@ class MilkyAdapter {
 
   // ---- Auth ----
 
-  _checkAuth(req) {
+  _checkAuth(req, url) {
     if (!this.config.token) return true;
     const auth = req.headers.authorization;
-    const url = new URL(req.url, "http://localhost");
     const token = auth?.replace("Bearer ", "") || url.searchParams.get("access_token");
     return token === this.config.token;
   }
@@ -189,9 +195,8 @@ class MilkyAdapter {
       this._broadcast(event);
     }
     // Preload group members once group list arrives
-    if (!this._memberPreloaded && listenerName === "nodeIKernelGroupListener" && eventName === "onGroupListUpdate") {
-      this._memberPreloaded = true;
-      setTimeout(() => this._preloadGroupMembers(), 2000);
+    if (listenerName === "nodeIKernelGroupListener" && eventName === "onGroupListUpdate") {
+      this.memberPreload.schedule();
     }
   }
 
@@ -208,11 +213,7 @@ class MilkyAdapter {
     }
 
     // WebSocket clients
-    for (const ws of this.wsClients) {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(payload);
-      }
-    }
+    for (const ws of this.wsClients) sendWebSocket(ws, payload);
 
     // Webhooks
     if (this.config.webhookUrls?.length) {
@@ -225,8 +226,10 @@ class MilkyAdapter {
   _postWebhook(urlStr, payload) {
     try {
       const url = new URL(urlStr);
+      if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Invalid webhook protocol");
       const options = {
         method: "POST",
+        signal: AbortSignal.timeout(10000),
         hostname: url.hostname,
         port: url.port,
         path: url.pathname + url.search,
@@ -240,44 +243,30 @@ class MilkyAdapter {
       }
       const proto = url.protocol === "https:" ? require("https") : http;
       const req = proto.request(options);
-      req.on("error", (e) => console.warn(`[milky] Webhook error (${urlStr}):`, e.message));
+      req.on("error", (e) => console.warn(`[milky] Webhook error (${url.origin}):`, e.code || e.name));
+      req.on("response", (res) => res.resume());
       req.write(payload);
       req.end();
     } catch (e) {
-      console.warn(`[milky] Webhook error (${urlStr}):`, e.message);
+      console.warn("[milky] Webhook error:", e.code || e.name);
     }
   }
 
   notifyLogin() {
-    this._memberPreloaded = false;
+    this.memberPreload.schedule();
   }
 
-  async _preloadGroupMembers() {
-    if (!this.bridge.session) return;
-    try {
-      const groups = this.eventTranslator.getGroupList();
-      const groupService = this.bridge.session.getGroupService();
-      for (const g of groups) {
-        try {
-          const sceneId = groupService.createMemberListScene(g.groupCode, `milky_preload_${g.groupCode}`);
-          await groupService.getNextMemberList(sceneId, undefined, 3000);
-          try { groupService.destroyMemberListScene(sceneId); } catch {}
-        } catch {}
-      }
-      console.log(`[milky] Preloaded member lists for ${groups.length} groups`);
-    } catch (e) {
-      console.warn("[milky] Failed to preload group members:", e.message);
-    }
+  resetSession() {
+    this.memberPreload.reset();
+    const previous = this.eventTranslator;
+    previous.close();
+    this.eventTranslator = new MilkyEventTranslator(this.bridge, previous._seqCounter);
   }
 }
 
-function mapReplacer(key, value) {
-  if (value instanceof Map) {
-    const obj = {};
-    for (const [k, v] of value) obj[k] = v;
-    return obj;
-  }
-  return value;
+function requestUrl(req) {
+  try { return new URL(req.url, "http://localhost"); }
+  catch { return null; }
 }
 
 module.exports = { MilkyAdapter };
