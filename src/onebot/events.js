@@ -19,8 +19,9 @@ class EventTranslator {
     // UIN <-> UID mapping built from observed messages
     this._uinToUid = new Map(); // uin(string) -> uid(string)
     this._uidToUin = new Map(); // uid(string) -> uin(string)
-    // Group member cache: groupId -> Map<uin, { uid, nick, card }>
+    // Group member cache: groupId -> Map<uin, { uid, nick, card, role, ... }>
     this._groupMembers = new Map();
+    this._groupMembersLoaded = new Set();
     // Group list cache from onGroupListUpdate
     this._groupList = new Map(); // groupCode -> group info
     // Buddy list cache: uin -> { uid, nick, remark }
@@ -85,16 +86,31 @@ class EventTranslator {
   }
 
   /** Record group member info from observed data */
-  recordGroupMember(groupId, uin, uid, nick, card) {
+  recordGroupMember(groupId, uin, uid, nick, card, extra = null) {
     if (!groupId || !uin) return;
     const gid = String(groupId);
     if (!this._groupMembers.has(gid)) this._groupMembers.set(gid, new Map());
     const existing = this._groupMembers.get(gid).get(String(uin)) || {};
-    this._groupMembers.get(gid).set(String(uin), {
+    const next = {
       uid: uid || existing.uid || "",
       nick: nick || existing.nick || "",
-      card: card || existing.card || "",
-    });
+      card: (card !== undefined && card !== null && (card !== "" || extra)) ? card : (existing.card || ""),
+      role: existing.role,
+      joinTime: existing.joinTime,
+      lastSpeakTime: existing.lastSpeakTime,
+      memberLevel: existing.memberLevel,
+      specialTitle: existing.specialTitle,
+      shutUpTime: existing.shutUpTime,
+    };
+    if (extra && typeof extra === "object") {
+      if (extra.role !== undefined && extra.role !== null) next.role = Number(extra.role);
+      if (extra.joinTime !== undefined && extra.joinTime !== null) next.joinTime = Number(extra.joinTime);
+      if (extra.lastSpeakTime !== undefined && extra.lastSpeakTime !== null) next.lastSpeakTime = Number(extra.lastSpeakTime);
+      if (extra.memberLevel !== undefined && extra.memberLevel !== null) next.memberLevel = extra.memberLevel;
+      if (extra.specialTitle !== undefined && extra.specialTitle !== null) next.specialTitle = extra.specialTitle;
+      if (extra.shutUpTime !== undefined && extra.shutUpTime !== null) next.shutUpTime = Number(extra.shutUpTime);
+    }
+    this._groupMembers.get(gid).set(String(uin), next);
   }
 
   /** Look up group member info by UIN */
@@ -309,6 +325,12 @@ class EventTranslator {
       // ChatType: 1=C2C(friend), 2=Group, 100=TempC2CFromGroup
       if (msg.chatType === 2) {
         // Group message
+        const cachedMember = this.getGroupMember(msg.peerUin, msg.senderUin);
+        const senderRole = msg.senderRole === 3 ? "owner"
+          : msg.senderRole === 2 ? "admin"
+          : cachedMember?.role === 4 ? "owner"
+          : cachedMember?.role === 3 ? "admin"
+          : "member";
         const event = {
           ...base,
           message_type: "group",
@@ -322,9 +344,9 @@ class EventTranslator {
             sex: "unknown",
             age: 0,
             area: "",
-            level: "0",
-            role: msg.senderRole === 3 ? "owner" : msg.senderRole === 2 ? "admin" : "member",
-            title: "",
+            level: String(cachedMember?.memberLevel || "0"),
+            role: senderRole,
+            title: cachedMember?.specialTitle || "",
           },
         };
         event._ntMsgSeq = msg.msgSeq || "0";
@@ -519,6 +541,11 @@ class EventTranslator {
       if (tip.subElementType === 4 && tip.groupElement) {
         const ge2 = tip.groupElement;
         if (ge2.type === 5 || ge2.type === 13) {
+          if (msg.peerUin && ge2.memberUin) {
+            this.recordGroupMember(msg.peerUin, ge2.memberUin, ge2.memberUid, null, null, {
+              role: ge2.type === 5 ? 3 : 2,
+            });
+          }
           events.push({
             time: parseInt(msg.msgTime) || Math.floor(Date.now() / 1000),
             self_id: this.selfId,
@@ -687,12 +714,20 @@ class EventTranslator {
       for (const [uid, m] of iter) {
         if (m?.uin) {
           this.recordUinUid(m.uin, uid);
-          this.recordGroupMember(groupCode, m.uin, uid, m.nick, m.cardName);
+          this.recordGroupMember(groupCode, m.uin, uid, m.nick, m.cardName, {
+            role: m.role,
+            joinTime: m.joinTime,
+            lastSpeakTime: m.lastSpeakTime,
+            memberLevel: m.memberLevel ?? m.memberRealLevel,
+            specialTitle: m.memberSpecialTitle ?? m.specialTitle,
+            shutUpTime: m.shutUpTime,
+          });
           count++;
         }
       }
     } catch {}
     if (count > 0) {
+      if (!Array.isArray(data)) this._groupMembersLoaded.add(String(groupCode));
       console.log(`[onebot-events] Cached ${count} members for group ${groupCode}`);
     }
   }

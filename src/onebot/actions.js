@@ -143,21 +143,46 @@ handlers.get_group_info = async (params, bridge, eventTranslator) => {
  */
 async function fetchGroupMembersAndWait(bridge, groupId, eventTranslator) {
   const groupService = bridge.session.getGroupService();
+  let populatedDirectly = false;
   try {
-    await fetchMemberPage(groupService, groupId, `fetch_${Date.now()}`);
+    const res = await fetchMemberPage(groupService, groupId, `fetch_${Date.now()}`);
+    const infos = res?.result?.infos || res?.infos;
+    if (infos && typeof eventTranslator._cacheMemberInfo === "function") {
+      eventTranslator._cacheMemberInfo({ groupCode: groupId, infos });
+      populatedDirectly = true;
+    }
   } catch {}
-  // Wait briefly for onMemberListChange events to populate cache
-  await new Promise((r) => setTimeout(r, 500));
+  // Wait briefly for onMemberListChange events to populate cache if not returned directly
+  if (!populatedDirectly) {
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+function cachedMemberToRaw(uin, info) {
+  return {
+    uin,
+    uid: info.uid,
+    nick: info.nick,
+    cardName: info.card,
+    role: info.role,
+    joinTime: info.joinTime,
+    lastSpeakTime: info.lastSpeakTime,
+    memberLevel: info.memberLevel,
+    specialTitle: info.specialTitle,
+    shutUpTime: info.shutUpTime,
+  };
 }
 
 handlers.get_group_member_list = async (params, bridge, eventTranslator) => {
   const groupId = String(params.group_id || "");
+  const noCache = Boolean(params.no_cache);
   if (!bridge.session) return [];
 
-  // Return from cache if populated (preloaded on startup)
+  // Return from cache if full list was loaded, unless no_cache is requested
   let cached = eventTranslator._groupMembers.get(groupId);
-  if (!cached || cached.size === 0) {
-    // Cache miss — trigger fetch and wait for listener callback
+  const loaded = eventTranslator._groupMembersLoaded?.has(groupId);
+  if (noCache || !loaded || !cached || cached.size === 0) {
+    // Cache miss or forced refresh — trigger fetch and wait for listener callback
     await fetchGroupMembersAndWait(bridge, groupId, eventTranslator);
     cached = eventTranslator._groupMembers.get(groupId);
   }
@@ -165,9 +190,7 @@ handlers.get_group_member_list = async (params, bridge, eventTranslator) => {
 
   const members = [];
   for (const [uin, info] of cached) {
-    members.push(formatMember({
-      uin, uid: info.uid, nick: info.nick, cardName: info.card,
-    }, groupId));
+    members.push(formatMember(cachedMemberToRaw(uin, info), groupId));
   }
   return members;
 };
@@ -175,22 +198,19 @@ handlers.get_group_member_list = async (params, bridge, eventTranslator) => {
 handlers.get_group_member_info = async (params, bridge, eventTranslator) => {
   const groupId = String(params.group_id || "");
   const userId = String(params.user_id || "");
+  const noCache = Boolean(params.no_cache);
   if (!bridge.session) return formatMember({}, groupId);
 
-  // Check cache first
+  // Check cache first; refresh if missing from an unloaded group, incomplete (no role), or no_cache
   let member = eventTranslator.getGroupMember(groupId, userId);
-  if (!member) {
-    // Only fetch if the group's member cache is empty (not yet loaded)
-    const groupCache = eventTranslator._groupMembers.get(groupId);
-    if (!groupCache || groupCache.size === 0) {
-      await fetchGroupMembersAndWait(bridge, groupId, eventTranslator);
-      member = eventTranslator.getGroupMember(groupId, userId);
-    }
+  const loaded = eventTranslator._groupMembersLoaded?.has(groupId);
+  const needsRole = member && (member.role === undefined || member.role === null);
+  if (noCache || needsRole || (!member && !loaded)) {
+    await fetchGroupMembersAndWait(bridge, groupId, eventTranslator);
+    member = eventTranslator.getGroupMember(groupId, userId);
   }
   if (member) {
-    return formatMember({
-      uin: userId, uid: member.uid, nick: member.nick, cardName: member.card,
-    }, groupId);
+    return formatMember(cachedMemberToRaw(userId, member), groupId);
   }
   return formatMember({ uin: userId }, groupId);
 };
@@ -214,8 +234,16 @@ function registerMedia(msgService, md5, fileName, elementType) {
   return mediaPath || null;
 }
 
+function formatRole(rawRole) {
+  if (rawRole === "owner" || rawRole === "admin" || rawRole === "member") return rawRole;
+  const num = Number(rawRole);
+  if (num === 4) return "owner";
+  if (num === 3) return "admin";
+  return "member";
+}
+
 function formatMember(m, groupId) {
-  const role = m.role === 4 ? "owner" : m.role === 3 ? "admin" : "member";
+  const role = formatRole(m.role);
   return {
     group_id: Number(groupId) || 0,
     user_id: Number(m.uin) || 0,

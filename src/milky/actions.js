@@ -106,18 +106,36 @@ handlers.get_group_info = async (params, bridge, eventTranslator) => {
 
 async function fetchGroupMembersAndWait(bridge, groupId, eventTranslator) {
   const groupService = bridge.session.getGroupService();
+  let populatedDirectly = false;
   try {
-    await fetchMemberPage(groupService, groupId, `milky_fetch_${Date.now()}`);
+    const res = await fetchMemberPage(groupService, groupId, `milky_fetch_${Date.now()}`);
+    const infos = res?.result?.infos || res?.infos;
+    if (infos && typeof eventTranslator._cacheMemberInfo === "function") {
+      eventTranslator._cacheMemberInfo({ groupCode: groupId, infos });
+      populatedDirectly = true;
+    }
   } catch {}
-  await new Promise(r => setTimeout(r, 500));
+  if (!populatedDirectly) {
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+
+function formatMilkyRole(rawRole) {
+  if (rawRole === "owner" || rawRole === "admin" || rawRole === "member") return rawRole;
+  const num = Number(rawRole);
+  if (num === 4) return "owner";
+  if (num === 3) return "admin";
+  return "member";
 }
 
 handlers.get_group_member_list = async (params, bridge, eventTranslator) => {
   const groupId = String(params.group_id || "");
+  const noCache = Boolean(params.no_cache);
   if (!bridge.session) return [];
 
   let cached = eventTranslator._groupMembers.get(groupId);
-  if (!cached || cached.size === 0) {
+  const loaded = eventTranslator._groupMembersLoaded?.has(groupId);
+  if (noCache || !loaded || !cached || cached.size === 0) {
     await fetchGroupMembersAndWait(bridge, groupId, eventTranslator);
     cached = eventTranslator._groupMembers.get(groupId);
   }
@@ -129,6 +147,7 @@ handlers.get_group_member_list = async (params, bridge, eventTranslator) => {
       user_id: String(uin),
       nickname: info.nick || "",
       card: info.card || "",
+      role: formatMilkyRole(info.role),
     });
   }
   return members;
@@ -137,20 +156,25 @@ handlers.get_group_member_list = async (params, bridge, eventTranslator) => {
 handlers.get_group_member_info = async (params, bridge, eventTranslator) => {
   const groupId = String(params.group_id || "");
   const userId = String(params.user_id || "");
-  if (!bridge.session) return { user_id: userId, nickname: "", card: "" };
+  const noCache = Boolean(params.no_cache);
+  if (!bridge.session) return { user_id: userId, nickname: "", card: "", role: "member" };
 
   let member = eventTranslator.getGroupMember(groupId, userId);
-  if (!member) {
-    const groupCache = eventTranslator._groupMembers.get(groupId);
-    if (!groupCache || groupCache.size === 0) {
-      await fetchGroupMembersAndWait(bridge, groupId, eventTranslator);
-      member = eventTranslator.getGroupMember(groupId, userId);
-    }
+  const loaded = eventTranslator._groupMembersLoaded?.has(groupId);
+  const needsRole = member && (member.role === undefined || member.role === null);
+  if (noCache || needsRole || (!member && !loaded)) {
+    await fetchGroupMembersAndWait(bridge, groupId, eventTranslator);
+    member = eventTranslator.getGroupMember(groupId, userId);
   }
   if (member) {
-    return { user_id: userId, nickname: member.nick || "", card: member.card || "" };
+    return {
+      user_id: userId,
+      nickname: member.nick || "",
+      card: member.card || "",
+      role: formatMilkyRole(member.role),
+    };
   }
-  return { user_id: userId, nickname: "", card: "" };
+  return { user_id: userId, nickname: "", card: "", role: "member" };
 };
 
 // ---- Messages ----

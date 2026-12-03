@@ -23,7 +23,7 @@ async function runAction(adapter, handler, params) {
 async function fetchMemberPage(service, groupCode, name) {
   const scene = service.createMemberListScene(groupCode, name);
   try {
-    await service.getNextMemberList(scene, undefined, 3000);
+    return await service.getNextMemberList(scene, undefined, 3000);
   } finally {
     try { await service.destroyMemberListScene(scene); } catch {}
   }
@@ -63,7 +63,14 @@ class GroupMemberPreload {
     const service = bridge.session.getGroupService();
     for (const { groupCode } of translator.getGroupList()) {
       if (!active()) break;
-      try { await fetchMemberPage(service, groupCode, this.prefix + groupCode); } catch {}
+      try {
+        const res = await fetchMemberPage(service, groupCode, this.prefix + groupCode);
+        if (!active()) break;
+        const infos = res?.result?.infos || res?.infos;
+        if (infos && typeof translator._cacheMemberInfo === "function") {
+          translator._cacheMemberInfo({ groupCode, infos });
+        }
+      } catch {}
     }
   }
 }

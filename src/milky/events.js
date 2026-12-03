@@ -19,7 +19,8 @@ class MilkyEventTranslator {
     this._uinToUid = new Map();
     this._uidToUin = new Map();
     // Group member cache
-    this._groupMembers = new Map(); // groupCode -> Map<uin, { uid, nick, card }>
+    this._groupMembers = new Map(); // groupCode -> Map<uin, { uid, nick, card, role }>
+    this._groupMembersLoaded = new Set();
     // Group list cache
     this._groupList = new Map(); // groupCode -> group info
     // Buddy list cache
@@ -111,16 +112,21 @@ class MilkyEventTranslator {
     return this._uidToUin.get(uid);
   }
 
-  recordGroupMember(groupId, uin, uid, nick, card) {
+  recordGroupMember(groupId, uin, uid, nick, card, extra = null) {
     if (!groupId || !uin) return;
     const gid = String(groupId);
     if (!this._groupMembers.has(gid)) this._groupMembers.set(gid, new Map());
     const existing = this._groupMembers.get(gid).get(String(uin)) || {};
-    this._groupMembers.get(gid).set(String(uin), {
+    const next = {
       uid: uid || existing.uid || "",
       nick: nick || existing.nick || "",
-      card: card || existing.card || "",
-    });
+      card: (card !== undefined && card !== null && (card !== "" || extra)) ? card : (existing.card || ""),
+      role: existing.role,
+    };
+    if (extra && typeof extra === "object") {
+      if (extra.role !== undefined && extra.role !== null) next.role = Number(extra.role);
+    }
+    this._groupMembers.get(gid).set(String(uin), next);
   }
 
   getGroupMember(groupId, uin) {
@@ -470,15 +476,20 @@ class MilkyEventTranslator {
     if (!groupCode) return;
     const infos = data?.infos || (Array.isArray(data) ? data[2] : null);
     if (!infos) return;
+    let count = 0;
     try {
       const iter = typeof infos.entries === "function" ? infos.entries() : Object.entries(infos);
       for (const [uid, m] of iter) {
         if (m?.uin) {
           this.recordUinUid(m.uin, uid);
-          this.recordGroupMember(groupCode, m.uin, uid, m.nick, m.cardName);
+          this.recordGroupMember(groupCode, m.uin, uid, m.nick, m.cardName, { role: m.role });
+          count++;
         }
       }
     } catch {}
+    if (count > 0 && !Array.isArray(data)) {
+      this._groupMembersLoaded.add(String(groupCode));
+    }
   }
 
   _onGroupNotifyChange(data) {
