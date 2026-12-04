@@ -51,6 +51,8 @@ Both modes support QR login, quick login, and session monitoring. With the suppl
 
 After a routine disconnect, desktop mode can observe QQ's own login and reattach even with `AUTO_RELOGIN=false`. A security kick pauses recovery until the user requests a fresh QR code and completes login.
 
+> **Risk notice**: Neither `standalone` nor `desktop` mode can guarantee immunity from Tencent's client-integrity checks, risk control, or forced logouts (`desktop` mode still boots Waylay through QQ's `package.json` `main` entry). Avoid running on a primary personal account.
+
 ## Web Console
 
 Port `13000` serves both the Bridge WebSocket and a browser console built on the Waylay design system. Static assets are served directly by the bridge process — no extra services, no build step. `BRIDGE_HOST` defaults to `0.0.0.0`, listening on all interfaces.

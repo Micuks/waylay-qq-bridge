@@ -51,6 +51,8 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node ←�
 
 普通踢线或鉴权失效后，即使设置了 `AUTO_RELOGIN=false`，桌面模式仍可在 QQ 自行登录后重新接入。安全踢线会暂停恢复，直到用户手动请求新二维码并完成登录。
 
+> **风险提示**：无论 `standalone` 还是 `desktop` 模式，本质上都属于非官方第三方接入（`desktop` 模式仍需通过 QQ 的 `package.json` `main` 入口加载 Waylay），均无法保证免疫腾讯的客户端完整性检查、异地/高频发送风控或账号踢线。建议不要在主力大号上使用。
+
 ## Web 控制台
 
 `13000` 端口除了承担 Bridge WebSocket 之外，还内置一个基于 Waylay 设计系统的浏览器控制台。无需额外服务、无需打包构建，直接由 Bridge 进程提供静态资源。`BRIDGE_HOST` 默认 `0.0.0.0`，监听全部网卡。

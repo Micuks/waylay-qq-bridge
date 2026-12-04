@@ -2,6 +2,19 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.1] - 2026-12-04
+
+### 修复
+
+- 修复 OneBot v11 `get_group_member_info` / `get_group_member_list` 的 `role` 始终返回 `"member"` 的问题（#9）：在成员缓存和查询中完整保留 `role`（`owner` / `admin` / `member`）以及入群时间、最后发言时间、群等级、专属头衔、禁言时间等字段。
+- 支持 `get_group_member_info` / `get_group_member_list` 的 `no_cache` 参数；当缓存中只有发言时记录的残缺条目（缺少 `role`）或整组未加载时自动补拉成员列表，并直接复用 `getNextMemberList` 返回的成员数据。
+- 收到管理员变更灰条时同步更新成员缓存中的 `role`；群消息事件的 `sender.role` 在原字段缺失时回落到缓存中的成员身份。
+- Milky 协议的 `get_group_member_info` / `get_group_member_list` 同步返回 `role` 字段并支持 `no_cache`。
+
+### 文档
+
+- 在中英文 README 中补充运行模式风险提示：无论 `standalone` 还是 `desktop` 模式均无法保证免疫客户端完整性检查或服务端风控。
+
 ## [0.5.0] - 2026-12-02
 
 ### 新增
