@@ -33,6 +33,9 @@ services:
       - LIVENESS_CHECK_INTERVAL_MS=${LIVENESS_CHECK_INTERVAL_MS:-30000}
       - LIVENESS_FAIL_THRESHOLD=${LIVENESS_FAIL_THRESHOLD:-2}
       - MSF_DISCONNECT_GRACE_MS=${MSF_DISCONNECT_GRACE_MS:-60000}
+      # Optional per-group outbound message pacing (0 disables)
+      - SEND_GROUP_MIN_INTERVAL_MS=${SEND_GROUP_MIN_INTERVAL_MS:-0}
+      - SEND_GROUP_JITTER_MS=${SEND_GROUP_JITTER_MS:-0}
       # Optional device name override reported to QQ (defaults to container hostname)
       - DEVICE_NAME=${DEVICE_NAME:-}
       # Locale & timezone (set via LANG so overrides take effect without LC_ALL shadowing)

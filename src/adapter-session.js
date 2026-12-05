@@ -10,6 +10,9 @@ async function runAction(adapter, handler, params) {
     wrapper: bridge.wrapper,
     selfInfo: bridge.selfInfo,
     isOnline: () => current() && bridge.isOnline(),
+    paceGroupSend: (groupId, fn) => typeof bridge.paceGroupSend === "function"
+      ? bridge.paceGroupSend(groupId, fn, () => current() && bridge.isOnline())
+      : Promise.resolve().then(fn),
     get session() {
       if (!this.isOnline()) throw new Error("Session not ready");
       return bridge.session;

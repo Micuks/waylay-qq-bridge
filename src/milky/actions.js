@@ -212,7 +212,8 @@ handlers.send_private_message = async (params, bridge, eventTranslator) => {
 handlers.send_group_message = async (params, bridge, eventTranslator) => {
   const groupId = String(params.group_id || "");
   const peer = { chatType: 2, peerUid: groupId, guildId: "" };
-  return await sendMessage(peer, params.message || [], bridge, eventTranslator);
+  const run = () => sendMessage(peer, params.message || [], bridge, eventTranslator);
+  return typeof bridge.paceGroupSend === "function" ? await bridge.paceGroupSend(groupId, run) : await run();
 };
 
 async function sendMessage(peer, segments, bridge, eventTranslator) {

@@ -32,6 +32,10 @@ function parseConfig(argv = process.argv, env = process.env) {
     livenessFailThreshold: Math.max(1, parseNonNegativeInt(env.LIVENESS_FAIL_THRESHOLD, 2)),
     msfDisconnectGraceMs: parseNonNegativeInt(env.MSF_DISCONNECT_GRACE_MS, 60000),
 
+    // Optional per-group outbound message pacing (0 disables)
+    sendGroupMinIntervalMs: parseNonNegativeInt(env.SEND_GROUP_MIN_INTERVAL_MS, 0),
+    sendGroupJitterMs: parseNonNegativeInt(env.SEND_GROUP_JITTER_MS, 0),
+
     // OneBot v11 config
     onebotWsPort: parseInt(env.ONEBOT_WS_PORT || "0"),
     onebotWsHost: env.ONEBOT_WS_HOST || "0.0.0.0",

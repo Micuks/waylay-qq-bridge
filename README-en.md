@@ -172,6 +172,8 @@ environment:
 | `LIVENESS_CHECK_INTERVAL_MS` | `30000` | Interval between local session checks in milliseconds. Zero disables periodic checks. Kernel events still update the session state. |
 | `LIVENESS_FAIL_THRESHOLD` | `2` | Consecutive failed checks before marking the session offline. Minimum 1. |
 | `MSF_DISCONNECT_GRACE_MS` | `60000` | Milliseconds to wait for recovery after an MSF disconnect event. Zero allows the disconnect to take effect immediately. |
+| `SEND_GROUP_MIN_INTERVAL_MS` | `0` | Minimum interval in milliseconds between outbound messages to the same group. Zero disables pacing. |
+| `SEND_GROUP_JITTER_MS` | `0` | Extra random jitter upper bound in milliseconds added on top of the minimum group send interval. |
 | `DEVICE_NAME` | host/container `hostname` | Device name reported to QQ (`hostName` / `devName`) |
 | `WAYLAY_HOSTNAME` | `linux-desktop` | Docker Compose container hostname (avoids reporting `waylay`) |
 | `WAYLAY_MAC_ADDRESS` | `02:42:ac:11:00:52` | Pinned container MAC in Docker Compose (preserves quick-login across rebuilds) |

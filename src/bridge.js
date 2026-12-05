@@ -7,6 +7,7 @@ const { performance } = require("node:perf_hooks");
 const { createListener, addNativeListener } = require("./listener");
 const { SessionListeners } = require("./session-listeners");
 const { resolveProfile } = require("./qq-profiles");
+const { SendThrottle } = require("./send-throttle");
 
 const CMD_TRACE_TAG = "___";
 
@@ -142,6 +143,10 @@ class Bridge {
     this._loginTimer = null;
     this._msfTransientErrorTimes = [];
     this._liveness = initialLiveness();
+    this.groupSendThrottle = new SendThrottle({
+      minIntervalMs: config.sendGroupMinIntervalMs ?? 0,
+      jitterMs: config.sendGroupJitterMs ?? 0,
+    });
     this.qrcodePath = config.qrcodePath || "/tmp/qrcode.png";
     this.server = null; // set externally after construction
     this.onebotAdapter = null; // set externally after construction
@@ -151,6 +156,11 @@ class Bridge {
     this.packageJSON = JSON.parse(
       fs.readFileSync(path.join(this.appDir, "package.json"), "utf-8")
     );
+  }
+
+  /** Optional per-group outbound send pacing (no-op when disabled) */
+  paceGroupSend(groupId, fn, canProceed = () => this.isOnline()) {
+    return this.groupSendThrottle.run(groupId, fn, canProceed);
   }
 
   /** True when the session is initialized, logged in, and not marked offline */

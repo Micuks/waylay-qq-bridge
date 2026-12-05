@@ -172,6 +172,8 @@ environment:
 | `LIVENESS_CHECK_INTERVAL_MS` | `30000` | 本地会话检测间隔（毫秒）。`0` 关闭定时检测，内核事件继续更新状态。 |
 | `LIVENESS_FAIL_THRESHOLD` | `2` | 连续检测失败次数达到此值时标记离线，最小为 1。 |
 | `MSF_DISCONNECT_GRACE_MS` | `60000` | 收到 MSF 断开事件后等待恢复的时间（毫秒），`0` 表示无宽限期。 |
+| `SEND_GROUP_MIN_INTERVAL_MS` | `0` | 同群外发消息最小间隔（毫秒），`0` 关闭节流。 |
+| `SEND_GROUP_JITTER_MS` | `0` | 同群外发消息额外随机抖动上限（毫秒），叠加在最小间隔之上。 |
 | `DEVICE_NAME` | 容器/宿主机 `hostname` | 上报给 QQ 的设备名称（覆盖 `hostName` / `devName`） |
 | `WAYLAY_HOSTNAME` | `linux-desktop` | Docker Compose 容器主机名（避免默认上报 `waylay`） |
 | `WAYLAY_MAC_ADDRESS` | `02:42:ac:11:00:52` | Docker Compose 固定容器 MAC（重建容器保持快速登录有效） |
