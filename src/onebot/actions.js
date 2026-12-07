@@ -5,6 +5,7 @@ const path = require("path");
 const { oneBotToNt, resolveMediaFile } = require("./message");
 const { createListener } = require("../listener");
 const { fetchMemberPage } = require("../adapter-session");
+const { sendGroupNudge, sendFriendNudge } = require("../nudge");
 const { VERSION } = require("../version");
 
 /**
@@ -1289,43 +1290,14 @@ handlers.get_record = async (params, bridge) => {
   return { file: "" };
 };
 
-handlers.group_poke = async (params, bridge, eventTranslator) => {
-  if (!bridge.session) return null;
-  const groupId = String(params.group_id || "");
-  const userId = String(params.user_id || "");
-  let uid = eventTranslator.getUidByUin(userId);
-  if (!uid) {
-    try {
-      const r = await bridge.session.getProfileService().getUidByUin("FriendsServiceImpl", [userId]);
-      uid = r?.uidInfo?.get(userId);
-    } catch {}
-  }
-  if (!uid) uid = userId;
-  try {
-    const groupService = bridge.session.getGroupService();
-    if (typeof groupService.sendPoke === "function") {
-      await groupService.sendPoke(groupId, uid);
-    }
-  } catch (e) {
-    console.error("[onebot-actions] group_poke error:", e.message);
-  }
+handlers.group_poke = async (params, bridge) => {
+  await sendGroupNudge(bridge, params?.group_id, params?.user_id);
   return null;
 };
 handlers.send_group_poke = handlers.group_poke;
 
 handlers.friend_poke = async (params, bridge, eventTranslator) => {
-  if (!bridge.session) return null;
-  const userId = String(params.user_id || "");
-  let uid = eventTranslator.getUidByUin(userId);
-  if (!uid) uid = userId;
-  try {
-    const msgService = bridge.session.getMsgService();
-    if (typeof msgService.sendPoke === "function") {
-      await msgService.sendPoke(uid);
-    }
-  } catch (e) {
-    console.error("[onebot-actions] friend_poke error:", e.message);
-  }
+  await sendFriendNudge(bridge, eventTranslator, params?.user_id);
   return null;
 };
 
