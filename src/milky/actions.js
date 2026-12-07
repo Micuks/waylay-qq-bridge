@@ -1,6 +1,7 @@
 "use strict";
 
 const { fetchMemberPage } = require("../adapter-session");
+const { sendGroupNudge, sendFriendNudge } = require("../nudge");
 
 const fs = require("fs");
 const path = require("path");
@@ -442,41 +443,16 @@ handlers.quit_group = async (params, bridge) => {
 
 // ---- Nudge ----
 
-handlers.send_group_nudge = async (params, bridge, eventTranslator) => {
-  if (!bridge.session) return null;
-  const userId = String(params.user_id || "");
-  let uid = eventTranslator.getUidByUin(userId);
-  if (!uid) {
-    try {
-      const r = await bridge.session.getProfileService().getUidByUin("FriendsServiceImpl", [userId]);
-      uid = r?.uidInfo?.get(userId);
-    } catch {}
-  }
-  if (!uid) uid = userId;
-  try {
-    const groupService = bridge.session.getGroupService();
-    if (typeof groupService.sendPoke === "function") {
-      await groupService.sendPoke(String(params.group_id), uid);
-    }
-  } catch (e) {
-    console.error("[milky-actions] send_group_nudge error:", e.message);
-  }
-  return null;
+handlers.send_group_nudge = async (params, bridge) => {
+  await sendGroupNudge(bridge, params?.group_id, params?.user_id);
+  return {};
 };
 
 handlers.send_friend_nudge = async (params, bridge, eventTranslator) => {
-  if (!bridge.session) return null;
-  const userId = String(params.user_id || "");
-  let uid = eventTranslator.getUidByUin(userId) || userId;
-  try {
-    const msgService = bridge.session.getMsgService();
-    if (typeof msgService.sendPoke === "function") {
-      await msgService.sendPoke(uid);
-    }
-  } catch (e) {
-    console.error("[milky-actions] send_friend_nudge error:", e.message);
-  }
-  return null;
+  await sendFriendNudge(bridge, eventTranslator, params?.user_id, {
+    isSelf: Boolean(params?.is_self),
+  });
+  return {};
 };
 
 // ---- Requests ----
