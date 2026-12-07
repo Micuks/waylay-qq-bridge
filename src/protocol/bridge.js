@@ -7,6 +7,8 @@ const { SendThrottle } = require("../send-throttle");
 const { DEFAULT_LINUX_APP_INFO, normalizeAppInfo } = require("./app-info");
 const { SessionStore } = require("./session-store");
 const { ProtocolClient } = require("./client");
+const { ProtocolSession } = require("./session");
+const { decodePushMsg } = require("./message");
 
 function loadAppInfoOverride(appInfoPath) {
   if (!appInfoPath) return null;
@@ -33,6 +35,7 @@ class ProtocolBridge {
     this.server = null;
     this.onebotAdapter = null;
     this.milkyAdapter = null;
+    this._bootstrapPromise = null;
     this.groupSendThrottle = new SendThrottle({
       minIntervalMs: config.sendGroupMinIntervalMs ?? 0,
       jitterMs: config.sendGroupJitterMs ?? 0,
@@ -78,6 +81,16 @@ class ProtocolBridge {
     this._wireClientEvents();
   }
 
+  _dispatchKernelEvent(listenerName, eventName, data) {
+    for (const adapter of [this.server, this.onebotAdapter, this.milkyAdapter]) {
+      try {
+        adapter?.pushEvent?.(listenerName, eventName, data);
+      } catch (err) {
+        console.warn(`[protocol] Event dispatch error (${listenerName}/${eventName}): ${err.message}`);
+      }
+    }
+  }
+
   _wireClientEvents() {
     this.client.on("qrcode", ({ png }) => {
       try {
@@ -99,7 +112,7 @@ class ProtocolBridge {
       this.packageJSON = { version: this.client.appInfo.currentVersion };
       this.sessionReady = true;
       this.offlineReason = "";
-      this.session = this._createProtocolSessionFacade();
+      this.session = new ProtocolSession(this, this.client);
       this._liveness = {
         lastResult: "ok",
         msfStatus: 1,
@@ -111,6 +124,29 @@ class ProtocolBridge {
       try { if (this.qrcodePath && fs.existsSync(this.qrcodePath)) fs.unlinkSync(this.qrcodePath); } catch {}
       this.onebotAdapter?.notifyLogin?.();
       this.milkyAdapter?.notifyLogin?.();
+      if (this.config.protocolAutoBootstrap !== false) {
+        this._bootstrapPromise = this.session.bootstrap().catch((err) => {
+          console.warn(`[protocol] Post-online bootstrap warning: ${err.message}`);
+        });
+      }
+    });
+
+    this.client.on("push", (sso) => {
+      if (sso.command === "trpc.msg.olpush.OlPushService.MsgPush") {
+        try {
+          const decoded = decodePushMsg(sso.payload, this.client.session.uin);
+          if (decoded?.kind === "message") {
+            const raw = decoded.rawMessage;
+            if (this.session) {
+              if (raw.senderUin && raw.senderUid) this.session.recordUinUid(raw.senderUin, raw.senderUid);
+              this.session.recordMsgMeta(raw.msgId, decoded.meta);
+            }
+            this._dispatchKernelEvent("nodeIKernelMsgListener", "onRecvMsg", [raw]);
+          }
+        } catch (err) {
+          console.warn(`[protocol] MsgPush decode error: ${err.message}`);
+        }
+      }
     });
 
     this.client.on("heartbeat", ({ ok, at, error }) => {
@@ -151,21 +187,9 @@ class ProtocolBridge {
       this.milkyAdapter?.resetSession?.();
       if (kicked) {
         const eventData = { tipsTitle: "Kicked", tipsDesc: this.offlineReason };
-        this.server?.pushEvent("nodeIKernelMsgListener", "onKickedOffLine", eventData);
-        this.onebotAdapter?.pushEvent("nodeIKernelMsgListener", "onKickedOffLine", eventData);
-        this.milkyAdapter?.pushEvent("nodeIKernelMsgListener", "onKickedOffLine", eventData);
+        this._dispatchKernelEvent("nodeIKernelMsgListener", "onKickedOffLine", eventData);
       }
     });
-  }
-
-  _createProtocolSessionFacade() {
-    // Phase 1 facade: exposes raw protocol client hooks; Phase 2/3 populates
-    // the Msg/Group/Buddy/Profile/RichMedia/ProfileLike service methods.
-    const client = this.client;
-    return {
-      isProtocolSession: true,
-      protocolClient: client,
-    };
   }
 
   paceGroupSend(groupId, fn, canProceed = () => this.isOnline()) {
