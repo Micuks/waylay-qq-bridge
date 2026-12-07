@@ -563,9 +563,32 @@ async function sendForwardMsg(messages, destPeer, bridge, eventTranslator) {
     return await _sendForwardFallback(messages, destPeer, bridge, eventTranslator);
   }
 
-  const selfPeer = { chatType: 1, peerUid: selfUid, guildId: "" };
   const session = bridge.session;
   const msgService = session.getMsgService();
+
+  // Pure-protocol mode builds and uploads MultiMsg directly via SsoSendLongMsg without self-chat staging.
+  if (typeof msgService.sendForwardNodes === "function") {
+    const builtNodes = [];
+    for (const node of messages) {
+      const content = extractNodeContent(node);
+      if (!content || content.length === 0) continue;
+      const elements = await oneBotToNt(content);
+      if (!elements.length) continue;
+      builtNodes.push({
+        uin: node.user_id || node.uin || node.data?.user_id || node.data?.uin || bridge.selfInfo?.uin || 10000,
+        name: node.nickname || node.data?.name || node.data?.nickname || bridge.selfInfo?.nickName || "",
+        elements,
+      });
+    }
+    if (!builtNodes.length) return { message_id: 0 };
+    const sendFn = async () => msgService.sendForwardNodes(destPeer, builtNodes);
+    const res = destPeer.chatType === 2 && typeof bridge.paceGroupSend === "function"
+      ? await bridge.paceGroupSend(destPeer.peerUid, sendFn)
+      : await sendFn();
+    return { message_id: res?.msgId ? eventTranslator.createShortId(res.msgId) : 0 };
+  }
+
+  const selfPeer = { chatType: 1, peerUid: selfUid, guildId: "" };
   const pendingQueue = []; // FIFO: onAddSendMsg resolvers in send order
   const msgInfos = [];
 

@@ -46,12 +46,13 @@ Bot Framework (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node �
 |---|---|
 | `standalone` (default) | Waylay loads the kernel, initializes the engine and session, and manages the connection and its cleanup. |
 | `desktop` | The full Linux QQ desktop app runs under Xvfb. QQ manages its engine, session, and ticket refresh. Waylay attaches listeners after it can identify the current account and the message, buddy, group, and profile services are ready. If the account cannot be identified, the console offers a QR login for confirmation. |
+| `protocol` | Pure-Node.js NTQQ wire protocol backend with no Electron, Xvfb, or local `wrapper.node`. Signs whitelisted SSO commands via `SIGN_API_URL` (e.g. `ntqq-sign-server`) and supports QR/ticket login, periodic A1 session renewal, messaging, NTV2 Highway media upload/download, forward messages, and group admin. Pair with slim `Dockerfile.protocol` for minimal footprint. |
 
-Both modes support QR login, quick login, and session monitoring. With the supplied Compose file, set `WAYLAY_MODE=desktop` in `.env` and run `docker compose up -d`. When starting Electron directly, `--mode=desktop` overrides the environment setting. The dashboard and `GET /api/status` show the active mode.
+All three modes support QR login, the Web console, OneBot v11, and Milky. With the supplied Compose file, set `WAYLAY_MODE=desktop` or `WAYLAY_MODE=protocol` (with `SIGN_API_URL`) in `.env` and run `docker compose up -d`. `--mode=protocol` overrides the environment variable on the CLI. The dashboard and `GET /api/status` show the active mode.
 
 After a routine disconnect, desktop mode can observe QQ's own login and reattach even with `AUTO_RELOGIN=false`. A security kick pauses recovery until the user requests a fresh QR code and completes login.
 
-> **Risk notice**: Neither `standalone` nor `desktop` mode can guarantee immunity from Tencent's client-integrity checks, risk control, or forced logouts (`desktop` mode still boots Waylay through QQ's `package.json` `main` entry). Avoid running on a primary personal account.
+> **Risk notice**: None of `standalone`, `desktop`, or `protocol` mode can guarantee immunity from Tencent's risk control or forced logouts. Avoid running on a primary personal account.
 
 ## Web Console
 
@@ -164,7 +165,12 @@ environment:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `WAYLAY_MODE` | `standalone` | `standalone` initializes the kernel in Waylay. `desktop` attaches to a session managed by the QQ desktop client. |
+| `WAYLAY_MODE` | `standalone` | `standalone` initializes the kernel in Waylay, `desktop` attaches to desktop QQ, `protocol` runs the pure-JS NTQQ protocol stack. |
+| `SIGN_API_URL` | — | Required for `protocol` mode. URL of the packet signing server (`ntqq-sign-server` or Lagrange V2 `/api/sign/sec-sign`). |
+| `SIGN_API_TOKEN` | — | Optional Bearer token for the signing server. |
+| `PROTOCOL_DATA_DIR` | `~/.config/waylay-protocol` | Directory storing `session-store.json` in `protocol` mode. |
+| `PROTOCOL_APP_INFO` | — | Optional path to a custom `app-info.json` (auto-fetched from `/api/sign/appinfo` when omitted). |
+| `AUTO_RENEW_SESSION` | `true` | Proactively renew session tickets with saved A1 in `protocol` mode. |
 | `BRIDGE_PORT` | `13000` | Bridge WS/HTTP server port |
 | `BRIDGE_HOST` | `0.0.0.0` | Listen address |
 | `AUTO_LOGIN_QQ` | — | QQ number for quick login |

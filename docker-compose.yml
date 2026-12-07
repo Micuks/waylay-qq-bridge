@@ -24,7 +24,12 @@ services:
       #   - standalone (default): lightweight direct wrapper.node (~150MB RAM)
       #   - desktop: runs the full Linux QQ desktop app inside Xvfb and attaches
       #     Waylay to the live singletons
+      #   - protocol: pure-JS NTQQ wire protocol (no Electron/Xvfb; requires SIGN_API_URL)
       - WAYLAY_MODE=${WAYLAY_MODE:-standalone}
+      - SIGN_API_URL=${SIGN_API_URL:-}
+      - SIGN_API_TOKEN=${SIGN_API_TOKEN:-}
+      - PROTOCOL_DATA_DIR=${PROTOCOL_DATA_DIR:-/home/node/.config/QQ/protocol}
+      - AUTO_RENEW_SESSION=${AUTO_RENEW_SESSION:-true}
       - BRIDGE_PORT=13000
       - BRIDGE_HOST=0.0.0.0
       # Quick login: set your QQ number to skip QR code on restart

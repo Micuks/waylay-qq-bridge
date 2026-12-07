@@ -1,14 +1,25 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const fs = require("node:fs");
 const zlib = require("node:zlib");
 const { encodePb, decodePb, encodeVarint } = require("./pb");
 const { RequestType, EncryptType } = require("./sso");
+const {
+  parseMsgInfoElem,
+  uploadImageAndBuildElems,
+  uploadRecordAndBuildElems,
+} = require("./richmedia");
 
 const PushMsgType = Object.freeze({
+  GROUP_MEMBER_INCREASE: 33,
+  GROUP_MEMBER_DECREASE: 34,
+  GROUP_ADMIN_CHANGE: 44,
   GROUP_MESSAGE: 82,
-  FRIEND_MESSAGE: 166,
+  GROUP_JOIN_REQUEST: 84,
+  GROUP_INVITATION: 87,
   TEMP_MESSAGE: 141,
+  FRIEND_MESSAGE: 166,
   EVENT_0x210: 0x210,
   EVENT_0x2DC: 0x2dc,
 });
@@ -18,7 +29,7 @@ function buildSyntheticMsgId(chatType, peerKey, seq, msgUid) {
   return `${chatType}_${peerKey}_${seq}`;
 }
 
-function decodeIncomingElem(elem) {
+function decodeIncomingElem(elem, { elemIndex = 0 } = {}) {
   const out = [];
 
   // 1: Text / @mention
@@ -36,15 +47,14 @@ function decodeIncomingElem(elem) {
         const resv = decodePb(pbResv);
         const type = resv.int32(3);
         if (type === 1) {
-          atType = 1; // @all
+          atType = 1;
         } else if (type === 2) {
-          atType = 2; // @member
+          atType = 2;
           atUin = String(resv.varint(4) || 0n);
           atUid = resv.string(9);
         }
       } catch {}
     } else if (attr6.length >= 11 && attr6[6] <= 1) {
-      // Legacy attr6Buf mention format: [0..1 count][2..3 start][4..5 len][6 flag][7..10 uin]
       const flag = attr6[6];
       if (flag === 1) {
         atType = 1;
@@ -94,7 +104,6 @@ function decodeIncomingElem(elem) {
       if (first.wireType === 0) {
         origSeq = first.value;
       } else if (first.wireType === 2 && first.value.length > 0) {
-        // packed varints: read first varint
         let v = 0n;
         let shift = 0n;
         for (const byte of first.value) {
@@ -127,15 +136,71 @@ function decodeIncomingElem(elem) {
     });
   }
 
-  // 8: CustomFace (group image)
+  // 53: CommonElem (serviceType=48 NTV2 RichMedia: Image / Record / Video)
+  const commonElem = elem.message(53);
+  if (commonElem) {
+    const svcType = commonElem.int32(1);
+    const pbElem = commonElem.bytes(2);
+    const bizType = commonElem.int32(3);
+    if (svcType === 48 && pbElem.length > 0) {
+      try {
+        const info = parseMsgInfoElem(pbElem);
+        if (info) {
+          if (bizType === 10 || bizType === 20 || info.type === 1) {
+            out.push({
+              elementType: 2,
+              elementId: `ntv2_${elemIndex}_${info.md5Hex || info.fileUuid}`,
+              picElement: {
+                fileName: info.fileName,
+                md5HexStr: info.md5Hex,
+                fileSize: String(info.fileSize),
+                picWidth: info.width,
+                picHeight: info.height,
+                originImageUrl: info.urlPath ? `https://${info.domain}${info.urlPath}` : "",
+                picSubType: info.subType,
+                summary: info.summary,
+                fileUuid: info.fileUuid,
+                _ntv2IndexNode: info.indexNodeBuf,
+              },
+            });
+          } else if (bizType === 12 || bizType === 22 || info.type === 3) {
+            out.push({
+              elementType: 4,
+              elementId: `ntv2_ptt_${elemIndex}_${info.md5Hex || info.fileUuid}`,
+              pttElement: {
+                fileName: info.fileName,
+                md5HexStr: info.md5Hex,
+                fileSize: String(info.fileSize),
+                duration: info.duration,
+                fileUuid: info.fileUuid,
+                _ntv2IndexNode: info.indexNodeBuf,
+              },
+            });
+          }
+        }
+      } catch {}
+    } else if (svcType === 33 && pbElem.length > 0) {
+      // QSmallFaceExtra (new face >= 260)
+      try {
+        const f = decodePb(pbElem);
+        out.push({
+          elementType: 6,
+          faceElement: { faceIndex: f.int32(1), faceType: 2 },
+        });
+      } catch {}
+    }
+  }
+
+  // 8: CustomFace (legacy group image)
   const customFaceBuf = elem.bytes(8);
   if (customFaceBuf.length > 0) {
     try {
       const cf = decodePb(customFaceBuf);
-      const md5Hex = cf.bytes(13).toString("hex");
+      const md5Hex = cf.bytes(13).toString("hex").toLowerCase();
       const url = cf.string(16) || cf.string(15) || cf.string(14) || "";
       out.push({
         elementType: 2,
+        elementId: `cf_${elemIndex}_${md5Hex}`,
         picElement: {
           fileName: cf.string(2) || (md5Hex ? `${md5Hex}.jpg` : ""),
           md5HexStr: md5Hex,
@@ -149,15 +214,16 @@ function decodeIncomingElem(elem) {
     } catch {}
   }
 
-  // 4: NotOnlineImage (friend image)
+  // 4: NotOnlineImage (legacy friend image)
   const notOnlineBuf = elem.bytes(4);
   if (notOnlineBuf.length > 0) {
     try {
       const img = decodePb(notOnlineBuf);
-      const md5Hex = img.bytes(7).toString("hex");
+      const md5Hex = img.bytes(7).toString("hex").toLowerCase();
       const url = img.string(15) || img.string(14) || img.string(12) || "";
       out.push({
         elementType: 2,
+        elementId: `noi_${elemIndex}_${md5Hex}`,
         picElement: {
           fileName: img.bytes(1).toString("utf8") || (md5Hex ? `${md5Hex}.jpg` : ""),
           md5HexStr: md5Hex,
@@ -171,7 +237,7 @@ function decodeIncomingElem(elem) {
     } catch {}
   }
 
-  // 51: LightAppElem (Ark JSON card)
+  // 51: LightAppElem (Ark JSON card / multi-forward)
   const lightApp = elem.message(51);
   if (lightApp) {
     const raw = lightApp.bytes(1);
@@ -192,9 +258,133 @@ function decodeIncomingElem(elem) {
 }
 
 /**
+ * Deduplicate legacy CustomFace/NotOnlineImage when paired with NTV2 CommonElem(48) for the same md5.
+ */
+function deduplicateMediaElements(elements) {
+  const ntv2Md5s = new Set();
+  for (const el of elements) {
+    if (el.picElement?._ntv2IndexNode && el.picElement.md5HexStr) {
+      ntv2Md5s.add(el.picElement.md5HexStr.toLowerCase());
+    }
+  }
+  return elements.filter((el) => {
+    if (!el.picElement || el.picElement._ntv2IndexNode) return true;
+    const m = (el.picElement.md5HexStr || "").toLowerCase();
+    return !(m && ntv2Md5s.has(m));
+  });
+}
+
+function decodeSystemNotice(msgType, subType, body, msgTime) {
+  const contentBuf = body?.bytes(2) || Buffer.alloc(0);
+  if (contentBuf.length === 0) return null;
+
+  // Group member increase (33) / decrease (34)
+  if (msgType === PushMsgType.GROUP_MEMBER_INCREASE || msgType === PushMsgType.GROUP_MEMBER_DECREASE) {
+    const ev = decodePb(contentBuf);
+    const groupUin = Number(ev.varint(1) || 0n);
+    const memberUid = ev.string(3);
+    const changeType = ev.int32(4);
+    const opBytes = ev.bytes(5);
+    let operatorUid = "";
+    if (opBytes.length > 0) {
+      try {
+        operatorUid = decodePb(opBytes).message(1)?.string(1) || "";
+      } catch {}
+    }
+    return {
+      kind: "notice",
+      noticeType: msgType === PushMsgType.GROUP_MEMBER_INCREASE ? "group_increase" : "group_decrease",
+      groupUin,
+      memberUid,
+      operatorUid,
+      changeType,
+      time: msgTime,
+    };
+  }
+
+  // Group admin change (44)
+  if (msgType === PushMsgType.GROUP_ADMIN_CHANGE) {
+    const ev = decodePb(contentBuf);
+    const groupUin = Number(ev.varint(1) || 0n);
+    const b = ev.message(4);
+    const unsetUid = b?.message(1)?.string(1) || "";
+    const setUid = b?.message(2)?.string(1) || "";
+    if (setUid || unsetUid) {
+      return {
+        kind: "notice",
+        noticeType: "group_admin",
+        groupUin,
+        targetUid: setUid || unsetUid,
+        isSet: Boolean(setUid),
+        time: msgTime,
+      };
+    }
+    return null;
+  }
+
+  // Group 0x2DC events (Recall, Mute, GrayTip)
+  if (msgType === PushMsgType.EVENT_0x2DC) {
+    if (subType === 12) {
+      // GroupMute
+      const mute = decodePb(contentBuf);
+      const groupUin = Number(mute.varint(1) || 0n);
+      const operatorUid = mute.string(4);
+      const state = mute.message(5)?.message(3);
+      return {
+        kind: "notice",
+        noticeType: "group_ban",
+        groupUin,
+        operatorUid,
+        targetUid: state?.string(1) || "",
+        duration: state?.int32(2) || 0,
+        time: msgTime,
+      };
+    }
+    if (contentBuf.length > 7) {
+      const groupUin = contentBuf.readUInt32BE(0);
+      const gen = decodePb(contentBuf.subarray(7));
+      // SubType 17: GroupRecall
+      if (subType === 17 && gen.message(11)) {
+        const rec = gen.message(11);
+        const operatorUid = rec.string(1);
+        const items = rec.messages(3).map((m) => ({
+          sequence: m.int32(1),
+          authorUid: m.string(6),
+        }));
+        return {
+          kind: "notice",
+          noticeType: "group_recall",
+          groupUin,
+          operatorUid,
+          items,
+          time: msgTime,
+        };
+      }
+    }
+    return null;
+  }
+
+  // Friend 0x210 events (subType 138 = FriendRecall)
+  if (msgType === PushMsgType.EVENT_0x210 && subType === 138) {
+    const rec = decodePb(contentBuf).message(1);
+    if (rec) {
+      return {
+        kind: "notice",
+        noticeType: "friend_recall",
+        fromUid: rec.string(1),
+        toUid: rec.string(2),
+        clientSequence: rec.int32(3),
+        sequence: rec.int32(20),
+        time: msgTime,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Decode a `trpc.msg.olpush.OlPushService.MsgPush` SSO push payload.
- * Returns `{ kind: "message", rawMessage, meta }` for group/friend messages,
- * or `{ kind: "other", msgType, subType, commonMessage }`.
  */
 function decodePushMsg(payloadBuf, selfUin = 0) {
   const push = decodePb(payloadBuf);
@@ -214,7 +404,13 @@ function decodePushMsg(payloadBuf, selfUin = 0) {
   const msgRandom = content.uint32(4);
   const msgUid = content.varint(12, 0n);
 
-  if (msgType !== PushMsgType.GROUP_MESSAGE && msgType !== PushMsgType.FRIEND_MESSAGE && msgType !== PushMsgType.TEMP_MESSAGE) {
+  if (
+    msgType !== PushMsgType.GROUP_MESSAGE &&
+    msgType !== PushMsgType.FRIEND_MESSAGE &&
+    msgType !== PushMsgType.TEMP_MESSAGE
+  ) {
+    const notice = decodeSystemNotice(msgType, subType, body, msgTime);
+    if (notice) return notice;
     return { kind: "other", msgType, subType, routing, content, body };
   }
 
@@ -223,12 +419,14 @@ function decodePushMsg(payloadBuf, selfUin = 0) {
   const toUin = Number(routing.varint(5) || 0n);
   const toUid = routing.string(6);
   const richText = body?.message(1);
-  const elements = [];
+  const rawElems = [];
   if (richText) {
-    for (const el of richText.messages(2)) {
-      elements.push(...decodeIncomingElem(el));
+    const list = richText.messages(2);
+    for (let i = 0; i < list.length; i++) {
+      rawElems.push(...decodeIncomingElem(list[i], { elemIndex: i }));
     }
   }
+  const elements = deduplicateMediaElements(rawElems);
 
   if (msgType === PushMsgType.GROUP_MESSAGE) {
     const grp = routing.message(8);
@@ -267,7 +465,6 @@ function decodePushMsg(payloadBuf, selfUin = 0) {
     };
   }
 
-  // Friend / Temp message
   const isSelf = selfUin && fromUin === Number(selfUin);
   const peerUin = String(isSelf ? toUin : fromUin);
   const peerUid = (isSelf ? toUid : fromUid) || peerUin;
@@ -306,7 +503,7 @@ function decodePushMsg(payloadBuf, selfUin = 0) {
 }
 
 /**
- * Convert NTQQ outgoing elements (from oneBotToNt / milkyToNt) into Protobuf Elem buffers.
+ * Synchronously encode non-media NTQQ elements (text, @, face, reply, ark) to Protobuf Elems.
  */
 function encodeNtElementsToPb(elements, { resolveUid = () => "" } = {}) {
   const pbElems = [];
@@ -385,6 +582,81 @@ function encodeNtElementsToPb(elements, { resolveUid = () => "" } = {}) {
     }
   }
   return pbElems;
+}
+
+/**
+ * Encode all outgoing NTQQ elements including images (`picElement`) and voice (`pttElement`),
+ * performing NTV2 RichMedia Oidb + Highway BDH uploads as needed.
+ */
+async function encodeOutgoingElementsAsync(elements, { client, highway, isGroup, groupUin = 0, resolveUid = () => "" }) {
+  const pbElems = [];
+  for (const el of elements || []) {
+    if (el.picElement) {
+      const pe = el.picElement;
+      const filePath = pe.sourcePath || pe.filePath || "";
+      if (!filePath || !fs.existsSync(filePath)) {
+        throw new Error(`Image file not found for upload: ${filePath || "(empty)"}`);
+      }
+      const data = fs.readFileSync(filePath);
+      const { elems } = await uploadImageAndBuildElems({
+        client,
+        highway,
+        data,
+        isGroup,
+        groupUin,
+        subType: Number(pe.picSubType) || 0,
+        summary: pe.summary || "",
+      });
+      pbElems.push(...elems);
+    } else if (el.pttElement) {
+      const ptt = el.pttElement;
+      const filePath = ptt.filePath || ptt.sourcePath || "";
+      if (!filePath || !fs.existsSync(filePath)) {
+        throw new Error(`Record file not found for upload: ${filePath || "(empty)"}`);
+      }
+      const data = fs.readFileSync(filePath);
+      const { elems } = await uploadRecordAndBuildElems({
+        client,
+        highway,
+        data,
+        isGroup,
+        groupUin,
+        durationSec: Number(ptt.duration) || 1,
+      });
+      pbElems.push(...elems);
+    } else {
+      pbElems.push(...encodeNtElementsToPb([el], { resolveUid }));
+    }
+  }
+  return pbElems;
+}
+
+function encodeForwardCommonMessage({ senderUin, senderName, pbElems, groupUin = 0, timestamp = Math.floor(Date.now() / 1000) }) {
+  return encodePb((w) => {
+    w.message(1, (rh) => {
+      rh.varint(1, BigInt(senderUin || 10000));
+      if (groupUin) {
+        rh.message(8, (g) => {
+          g.varint(1, BigInt(groupUin));
+          g.string(4, String(senderName || senderUin));
+        });
+      } else {
+        rh.message(7, (c) => c.string(6, String(senderName || senderUin)));
+      }
+    });
+    w.message(2, (ch) => {
+      ch.varint(1, groupUin ? 82 : 166);
+      ch.varint(4, crypto.randomInt(0, 0x7fffffff));
+      ch.varint(5, crypto.randomInt(1000, 999999));
+      ch.varint(6, BigInt(timestamp));
+      ch.varint(7, 1);
+    });
+    w.message(3, (body) => {
+      body.message(1, (rt) => {
+        for (const elemBuf of pbElems) rt.bytes(2, elemBuf);
+      });
+    });
+  });
 }
 
 function buildPbSendMsgReq({ groupUin = 0, friendUin = 0, friendUid = "", pbElems, clientSequence, random }) {
@@ -499,6 +771,8 @@ module.exports = {
   PushMsgType,
   decodePushMsg,
   encodeNtElementsToPb,
+  encodeOutgoingElementsAsync,
+  encodeForwardCommonMessage,
   sendGroupMessage,
   sendFriendMessage,
   recallGroupMessage,

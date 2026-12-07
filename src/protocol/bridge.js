@@ -91,6 +91,127 @@ class ProtocolBridge {
     }
   }
 
+  _dispatchProtocolNotice(notice) {
+    const resolveUin = (uid) => (this.session?._resolveUin(uid) || "");
+    const msgTime = String(notice.time || Math.floor(Date.now() / 1000));
+
+    if (notice.noticeType === "group_recall") {
+      const groupUin = String(notice.groupUin || "");
+      for (const item of notice.items || []) {
+        const msgId = this.session
+          ? this.session.resolveMsgIdBySeq(2, groupUin, item.sequence)
+          : `2_${groupUin}_${item.sequence}`;
+        this._dispatchKernelEvent("nodeIKernelMsgListener", "onMsgInfoListUpdate", [{
+          msgId,
+          msgSeq: String(item.sequence),
+          chatType: 2,
+          peerUid: groupUin,
+          peerUin: groupUin,
+          senderUin: resolveUin(item.authorUid || notice.operatorUid),
+          recallTime: msgTime,
+        }]);
+      }
+      return;
+    }
+
+    if (notice.noticeType === "friend_recall") {
+      const fromUin = resolveUin(notice.fromUid);
+      const msgId = this.session
+        ? this.session.resolveMsgIdBySeq(1, notice.fromUid, notice.sequence)
+        : `1_${notice.fromUid}_${notice.sequence}`;
+      this._dispatchKernelEvent("nodeIKernelMsgListener", "onMsgInfoListUpdate", [{
+        msgId,
+        msgSeq: String(notice.sequence),
+        chatType: 1,
+        peerUid: notice.fromUid,
+        peerUin: fromUin,
+        senderUin: fromUin,
+        recallTime: msgTime,
+      }]);
+      return;
+    }
+
+    if (notice.noticeType === "group_increase" || notice.noticeType === "group_decrease") {
+      const groupUin = String(notice.groupUin || "");
+      this._dispatchKernelEvent("nodeIKernelMsgListener", "onRecvMsg", [{
+        msgId: `notice_${notice.noticeType}_${groupUin}_${Date.now()}`,
+        msgType: 5,
+        chatType: 2,
+        peerUid: groupUin,
+        peerUin: groupUin,
+        msgTime,
+        elements: [{
+          elementType: 8,
+          grayTipElement: {
+            subElementType: 4,
+            groupElement: {
+              type: notice.noticeType === "group_increase" ? 1 : 3,
+              memberUid: notice.memberUid,
+              memberUin: resolveUin(notice.memberUid),
+              adminUid: notice.operatorUid,
+              adminUin: resolveUin(notice.operatorUid),
+            },
+          },
+        }],
+      }]);
+      return;
+    }
+
+    if (notice.noticeType === "group_ban") {
+      const groupUin = String(notice.groupUin || "");
+      this._dispatchKernelEvent("nodeIKernelMsgListener", "onRecvMsg", [{
+        msgId: `notice_ban_${groupUin}_${Date.now()}`,
+        msgType: 5,
+        chatType: 2,
+        peerUid: groupUin,
+        peerUin: groupUin,
+        msgTime,
+        elements: [{
+          elementType: 8,
+          grayTipElement: {
+            subElementType: 4,
+            groupElement: {
+              type: 8,
+              memberUid: notice.targetUid,
+              memberUin: resolveUin(notice.targetUid),
+              adminUid: notice.operatorUid,
+              adminUin: resolveUin(notice.operatorUid),
+              shutUp: {
+                duration: Number(notice.duration) || 0,
+                member: { uid: notice.targetUid, uin: resolveUin(notice.targetUid) },
+                admin: { uid: notice.operatorUid, uin: resolveUin(notice.operatorUid) },
+              },
+            },
+          },
+        }],
+      }]);
+      return;
+    }
+
+    if (notice.noticeType === "group_admin") {
+      const groupUin = String(notice.groupUin || "");
+      this._dispatchKernelEvent("nodeIKernelMsgListener", "onRecvMsg", [{
+        msgId: `notice_admin_${groupUin}_${Date.now()}`,
+        msgType: 5,
+        chatType: 2,
+        peerUid: groupUin,
+        peerUin: groupUin,
+        msgTime,
+        elements: [{
+          elementType: 8,
+          grayTipElement: {
+            subElementType: 4,
+            groupElement: {
+              type: notice.isSet ? 5 : 13,
+              memberUid: notice.targetUid,
+              memberUin: resolveUin(notice.targetUid),
+            },
+          },
+        }],
+      }]);
+    }
+  }
+
   _wireClientEvents() {
     this.client.on("qrcode", ({ png }) => {
       try {
@@ -140,8 +261,11 @@ class ProtocolBridge {
             if (this.session) {
               if (raw.senderUin && raw.senderUid) this.session.recordUinUid(raw.senderUin, raw.senderUid);
               this.session.recordMsgMeta(raw.msgId, decoded.meta);
+              this.session.recordIncomingMedia(raw);
             }
             this._dispatchKernelEvent("nodeIKernelMsgListener", "onRecvMsg", [raw]);
+          } else if (decoded?.kind === "notice") {
+            this._dispatchProtocolNotice(decoded);
           }
         } catch (err) {
           console.warn(`[protocol] MsgPush decode error: ${err.message}`);

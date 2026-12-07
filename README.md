@@ -46,12 +46,13 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node ←�
 |---|---|
 | `standalone`（默认） | Waylay 加载内核，初始化引擎和会话，并管理连接及断线清理。 |
 | `desktop` | 在 Xvfb 中启动完整 Linux QQ 桌面客户端。QQ 管理引擎、会话和票据刷新。Waylay 在确认当前账号且消息、好友、群和资料服务就绪后注册监听。无法确认当前账号时，控制台提供二维码供用户确认。 |
+| `protocol` | 纯 Node.js 实现的 NTQQ 协议栈，不启动 Electron/Xvfb、不加载 `wrapper.node`，仅通过 `SIGN_API_URL` 对接签名服务（如 `ntqq-sign-server`）。支持扫码/票据快登、定期 A1 续票、消息收发、NTV2 富媒体 Highway 上传下载、合并转发及群管理，可用轻量 `Dockerfile.protocol` 运行。 |
 
-两种模式都支持扫码、快捷登录和会话状态检测。使用本仓库的 Compose 配置时，可在 `.env` 中设置 `WAYLAY_MODE=desktop` 后运行 `docker compose up -d`。直接启动 Electron 时可用 `--mode=desktop` 覆盖环境变量。首页和 `GET /api/status` 均显示实际运行模式。
+三种模式均支持扫码登录、Web 控制台、OneBot v11 与 Milky。使用本仓库的 Compose 配置时，可在 `.env` 中设置 `WAYLAY_MODE=desktop` 或 `WAYLAY_MODE=protocol`（配合 `SIGN_API_URL`）后运行 `docker compose up -d`。命令行可用 `--mode=protocol` 覆盖环境变量。首页和 `GET /api/status` 均显示实际运行模式。
 
 普通踢线或鉴权失效后，即使设置了 `AUTO_RELOGIN=false`，桌面模式仍可在 QQ 自行登录后重新接入。安全踢线会暂停恢复，直到用户手动请求新二维码并完成登录。
 
-> **风险提示**：无论 `standalone` 还是 `desktop` 模式，本质上都属于非官方第三方接入（`desktop` 模式仍需通过 QQ 的 `package.json` `main` 入口加载 Waylay），均无法保证免疫腾讯的客户端完整性检查、异地/高频发送风控或账号踢线。建议不要在主力大号上使用。
+> **风险提示**：无论 `standalone`、`desktop` 还是 `protocol` 模式，本质上都属于非官方第三方接入，均无法保证免疫腾讯的风控或账号踢线。建议不要在主力大号上使用。
 
 ## Web 控制台
 
@@ -164,7 +165,12 @@ environment:
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `WAYLAY_MODE` | `standalone` | `standalone` 由 Waylay 初始化内核，`desktop` 连接桌面客户端管理的会话 |
+| `WAYLAY_MODE` | `standalone` | `standalone` 由 Waylay 初始化内核，`desktop` 连接桌面客户端，`protocol` 启用纯 JS 协议栈 |
+| `SIGN_API_URL` | — | `protocol` 模式必填，签名服务地址（兼容 `ntqq-sign-server` 与 Lagrange V2 `/api/sign/sec-sign`） |
+| `SIGN_API_TOKEN` | — | 签名服务可选 Bearer Token |
+| `PROTOCOL_DATA_DIR` | `~/.config/waylay-protocol` | `protocol` 模式票据持久化目录（存放 `session-store.json`） |
+| `PROTOCOL_APP_INFO` | — | 可选自定义 `app-info.json` 路径（未指定时自动向签名服 `/api/sign/appinfo` 获取） |
+| `AUTO_RENEW_SESSION` | `true` | `protocol` 模式是否自动使用 A1 定期续约票据 |
 | `BRIDGE_PORT` | `13000` | Bridge WebSocket/HTTP 端口 |
 | `BRIDGE_HOST` | `0.0.0.0` | 监听地址 |
 | `AUTO_LOGIN_QQ` | — | 快速登录 QQ 号 |

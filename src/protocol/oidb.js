@@ -337,6 +337,73 @@ async function sendProfileLike(client, targetUid, count = 1) {
   await client.callOidb(0x7e5, 104, body);
 }
 
+async function setGroupRequest(client, { groupUin, sequence, eventType = 1, accept = 1, reason = "", filtered = false }) {
+  const body = encodePb((w) => {
+    w.varint(1, accept);
+    w.message(2, (b) => {
+      b.varint(1, BigInt(sequence));
+      b.varint(2, eventType);
+      b.varint(3, BigInt(groupUin));
+      if (reason) b.string(4, String(reason));
+    });
+  });
+  await client.callOidb(0x10c8, filtered ? 2 : 1, body);
+}
+
+async function setFriendRequest(client, targetUid, accept = true) {
+  const body = encodePb((w) => {
+    w.varint(1, accept ? 3 : 5);
+    w.string(2, String(targetUid));
+  });
+  await client.callOidb(0xb5d, 44, body);
+}
+
+async function deleteFriend(client, friendUid, block = false) {
+  const body = encodePb((w) => {
+    w.message(1, (b) => {
+      b.string(1, String(friendUid));
+      b.message(2, (f2) => {
+        f2.varint(1, 130);
+        f2.varint(2, 109);
+        f2.message(3, (f3) => {
+          f3.varint(1, 8);
+          f3.varint(2, 8);
+          f3.varint(3, 50);
+        });
+      });
+      b.bool(3, Boolean(block));
+    });
+  });
+  await client.callOidb(0x126b, 0, body);
+}
+
+async function setMemberTitle(client, groupUin, memberUid, title = "") {
+  const body = encodePb((w) => {
+    w.varint(1, BigInt(groupUin));
+    w.message(3, (m) => {
+      m.string(1, String(memberUid));
+      m.bytes(5, Buffer.from(String(title || ""), "utf8"));
+      m.varint(6, -1);
+      m.bytes(7, Buffer.from(String(title || ""), "utf8"));
+    });
+  });
+  await client.callOidb(0x8fc, 2, body);
+}
+
+async function fetchPsKeys(client, domains = []) {
+  const body = encodePb((w) => {
+    for (const d of domains) w.string(1, String(d));
+  });
+  const resp = decodePb(await client.callOidb(0x102a, 0, body));
+  const out = {};
+  for (const entry of resp.messages(1)) {
+    const key = entry.string(1);
+    const val = entry.string(2);
+    if (key) out[key] = val;
+  }
+  return out;
+}
+
 module.exports = {
   UserInfoKey,
   permissionToNtRole,
@@ -354,4 +421,9 @@ module.exports = {
   quitGroup,
   sendPoke,
   sendProfileLike,
+  setGroupRequest,
+  setFriendRequest,
+  deleteFriend,
+  setMemberTitle,
+  fetchPsKeys,
 };
