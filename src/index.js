@@ -36,6 +36,13 @@ function parseConfig(argv = process.argv, env = process.env) {
     sendGroupMinIntervalMs: parseNonNegativeInt(env.SEND_GROUP_MIN_INTERVAL_MS, 0),
     sendGroupJitterMs: parseNonNegativeInt(env.SEND_GROUP_JITTER_MS, 0),
 
+    // Pure-protocol mode config (WAYLAY_MODE=protocol)
+    signApiUrl: env.SIGN_API_URL || "",
+    signApiToken: env.SIGN_API_TOKEN || "",
+    protocolDataDir: env.PROTOCOL_DATA_DIR || "",
+    protocolAppInfoPath: env.PROTOCOL_APP_INFO || "",
+    autoRenewSession: String(env.AUTO_RENEW_SESSION ?? "").trim().toLowerCase() !== "false",
+
     // OneBot v11 config
     onebotWsPort: parseInt(env.ONEBOT_WS_PORT || "0"),
     onebotWsHost: env.ONEBOT_WS_HOST || "0.0.0.0",
@@ -55,6 +62,10 @@ function parseConfig(argv = process.argv, env = process.env) {
     if (arg.startsWith("--qq-app-dir=")) config.qqResourceAppDir = arg.split("=")[1];
     if (arg.startsWith("--quick-login=")) config.quickLoginQQ = arg.split("=")[1];
     if (arg.startsWith("--device-name=")) config.deviceName = arg.split("=").slice(1).join("=");
+    if (arg.startsWith("--sign-api-url=")) config.signApiUrl = arg.split("=").slice(1).join("=");
+    if (arg.startsWith("--sign-api-token=")) config.signApiToken = arg.split("=").slice(1).join("=");
+    if (arg.startsWith("--protocol-data-dir=")) config.protocolDataDir = arg.split("=").slice(1).join("=");
+    if (arg.startsWith("--protocol-app-info=")) config.protocolAppInfoPath = arg.split("=").slice(1).join("=");
     if (arg.startsWith("--onebot-ws-port=")) config.onebotWsPort = parseInt(arg.split("=")[1]);
     if (arg.startsWith("--onebot-ws-reverse=")) {
       config.onebotWsReverseUrls = parseJsonArray(arg.split("=").slice(1).join("="));
@@ -89,7 +100,9 @@ async function start(boot) {
   console.log(`=== waylay v${VERSION} ===`);
   console.log(`[main] Mode: ${config.mode}, bridge: ${config.host}:${config.port}`);
 
-  const bridge = new Bridge(config);
+  const bridge = config.mode === "protocol"
+    ? new (require("./protocol/bridge").ProtocolBridge)(config)
+    : new Bridge(config);
 
   // Bridge server (for LLOneBot backward compat)
   const server = new BridgeServer(config.port, config.host, bridge);

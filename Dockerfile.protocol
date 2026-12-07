@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1.7
+# Lightweight pure-protocol image (~70 MB): Node.js only, no Linux QQ / Electron / Xvfb.
+# Requires SIGN_API_URL pointing to an ntqq-sign-server (or compatible Lagrange V2 sign server).
+FROM node:24-trixie-slim
+
+ARG APP_UID=1000
+ARG APP_GID=1000
+ARG USER_NAME=node
+
+ENV TZ=Asia/Shanghai \
+    LANG=C.UTF-8 \
+    WAYLAY_MODE=protocol \
+    BRIDGE_HOST=0.0.0.0 \
+    BRIDGE_PORT=13000 \
+    PROTOCOL_DATA_DIR=/data/protocol
+
+RUN set -e; \
+    if [ "${APP_GID}" != "1000" ]; then groupmod -g "${APP_GID}" node; fi; \
+    if [ "${APP_UID}" != "1000" ]; then usermod -u "${APP_UID}" node; fi; \
+    if [ "${USER_NAME}" != "node" ]; then \
+        groupmod -n "${USER_NAME}" node; \
+        usermod -l "${USER_NAME}" -d "/home/${USER_NAME}" -m node; \
+    fi; \
+    install -d -o "${APP_UID}" -g "${APP_GID}" /app/qq-bridge /data/protocol
+
+WORKDIR /app/qq-bridge
+USER ${APP_UID}:${APP_GID}
+
+COPY --chown=${APP_UID}:${APP_GID} package.json package-lock.json ./
+RUN --mount=type=cache,target=/home/${USER_NAME}/.npm,uid=${APP_UID},gid=${APP_GID} \
+    npm ci --omit=dev
+COPY --chown=${APP_UID}:${APP_GID} src/ ./src/
+
+EXPOSE 13000
+
+CMD ["node", "src/index.js", "--mode=protocol"]

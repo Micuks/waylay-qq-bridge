@@ -11,6 +11,11 @@ export BRIDGE_PORT="${BRIDGE_PORT:-13000}"
 export BRIDGE_HOST="${BRIDGE_HOST:-0.0.0.0}"
 export QQ_APP_DIR="${QQ_APP_DIR:-/opt/QQ/resources/app}"
 
+if [ "${WAYLAY_MODE}" = "protocol" ]; then
+    echo "$(date): Starting qq-bridge (pure-protocol mode via Node.js)..."
+    exec node /app/qq-bridge/src/index.js "$@"
+fi
+
 # --- Ensure persistent machine-id (for stable NTQQ device identity across rebuilds) ---
 MACHINE_ID_FILE="${HOME}/.config/QQ/.machine-id"
 if [ ! -s /etc/machine-id ]; then
