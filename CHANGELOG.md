@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.0] - 2026-12-07
+
+### 新增
+
+- 新增纯 JS NTQQ 协议模式（`WAYLAY_MODE=protocol` / `--mode=protocol`），零新增 npm 依赖，无需 Electron、Xvfb 或本地 `wrapper.node`，仅需通过 `SIGN_API_URL` 对接签名服务（兼容 `ntqq-sign-server` 与 Lagrange V2 `/api/sign/sec-sign` 与 `/api/sign/appinfo`）。
+  - **认证与保活**：内置 16 轮 QQ TEA、Node 原生 `secp192k1` / `prime256v1` ECDH、AES-256-GCM 与零依赖 Protobuf 编解码；支持扫码登录、凭据持久化（`session-store.json`，`0600` 权限）、重启免扫码快登、定期 A1 `KeyExchange` + `EasyLogin` 续票、心跳与 `KickNT` 处理。
+  - **消息与 Oidb**：支持群/私聊消息收发（文本、@、回复、表情、Ark）、撤回、群列表、好友列表、群成员及 `owner/admin/member` 权限、用户资料、禁言/全员禁言/踢人/设管理/改名片/改群名/退群/群头衔、戳一戳、资料卡点赞、加群与好友请求审批、删好友及 `PSKey` 获取，无缝复用现有 OneBot v11、Milky 与 Web 控制台。
+  - **NTV2 富媒体与合并转发**：内置 `HttpConn.0x6ff_501` 节点发现与 1 MiB 分块 Highway BDH HTTP 上传器，支持群/私聊图片（自动识别 PNG/JPEG/GIF/WebP/BMP 宽高并支持秒传）和语音上传、NTV2 收图自动刷 rkey 下载到本地代理缓存、以及 `SsoSendLongMsg` / `SsoRecvLongMsg` 合并转发。
+  - **系统通知**：解析并转发群/私聊撤回、群成员增减、群禁言、管理员变更通知到 OneBot v11 与 Milky。
+  - **轻量纯协议镜像**：新增 `Dockerfile.protocol`（纯 `node:24-trixie-slim`，不含 Linux QQ / Xvfb）；`startup.sh` 在 `WAYLAY_MODE=protocol` 下跳过 Xvfb 与 Electron 直接启动 Node.js。
+- 新增可选的同群外发消息节流与随机抖动（`SEND_GROUP_MIN_INTERVAL_MS` / `SEND_GROUP_JITTER_MS`，默认 `0` 关闭），支持 OneBot v11 与 Milky 同群串行节流且不同群互不阻塞。
+
 ## [0.5.1] - 2026-12-04
 
 ### 修复

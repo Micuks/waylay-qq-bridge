@@ -115,17 +115,22 @@ jobs:
             *-*) IS_PRERELEASE=true ;;
           esac
           TAGS="ghcr.io/${OWNER}/waylay:${VERSION}"
+          PROTO_TAGS="ghcr.io/${OWNER}/waylay:${VERSION}-protocol"
           if [ "$IS_PRERELEASE" = "false" ]; then
             TAGS="${TAGS},ghcr.io/${OWNER}/waylay:latest"
+            PROTO_TAGS="${PROTO_TAGS},ghcr.io/${OWNER}/waylay:protocol"
           fi
           if [ "$DOCKERHUB_ENABLED" = "true" ]; then
             DH_USER=$(echo "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')
             TAGS="${TAGS},${DH_USER}/waylay:${VERSION}"
+            PROTO_TAGS="${PROTO_TAGS},${DH_USER}/waylay:${VERSION}-protocol"
             if [ "$IS_PRERELEASE" = "false" ]; then
               TAGS="${TAGS},${DH_USER}/waylay:latest"
+              PROTO_TAGS="${PROTO_TAGS},${DH_USER}/waylay:protocol"
             fi
           fi
           echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+          echo "protocol_tags=${PROTO_TAGS}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push multi-arch Docker image
         uses: docker/build-push-action@v6
@@ -136,6 +141,17 @@ jobs:
           tags: ${{ steps.tags.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Build and push slim protocol-only multi-arch Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.protocol
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.protocol_tags }}
+          cache-from: type=gha,scope=protocol
+          cache-to: type=gha,scope=protocol,mode=max
 
   release:
     needs: [test, docker]
@@ -156,7 +172,7 @@ jobs:
           STAGE="dist/waylay-${TAG}"
           mkdir -p "$STAGE"
           cp -r src package.json package-lock.json install.sh startup.sh \
-            docker-compose.yml docker-compose.override.yml.example .env.example \
+            Dockerfile.protocol docker-compose.yml docker-compose.override.yml.example .env.example \
             README.md README-en.md CHANGELOG.md LICENSE "$STAGE/"
           npm ci --omit=dev --prefix "$STAGE"
           tar -C dist -czf "dist/waylay-${TAG}.tar.gz" "waylay-${TAG}"
@@ -192,6 +208,8 @@ jobs:
               "```bash",
               `docker pull ghcr.io/${owner}/waylay:${ver}`,
               ...(isPre ? [] : [`docker pull ghcr.io/${owner}/waylay:latest`]),
+              `docker pull ghcr.io/${owner}/waylay:${ver}-protocol`,
+              ...(isPre ? [] : [`docker pull ghcr.io/${owner}/waylay:protocol`]),
               "```",
             ];
             if (process.env.DOCKERHUB_PUSHED === "true" && process.env.DOCKERHUB_USERNAME) {
@@ -201,6 +219,8 @@ jobs:
                 "```bash",
                 `docker pull ${dh}/waylay:${ver}`,
                 ...(isPre ? [] : [`docker pull ${dh}/waylay:latest`]),
+                `docker pull ${dh}/waylay:${ver}-protocol`,
+                ...(isPre ? [] : [`docker pull ${dh}/waylay:protocol`]),
                 "```"
               );
             }
