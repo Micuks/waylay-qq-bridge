@@ -457,6 +457,26 @@ describe("Protocol Phase 2 end-to-end OneBot & Milky integration", () => {
       const likeRes = await onebot._handleAction("send_like", { user_id: 888888, times: 5 }, "e10");
       assert.equal(likeRes.retcode, 0);
       assert.ok(sentOidbs.some((o) => o.command === 0x7e5 && o.service === 104));
+
+      // 6. Group poke & friend nudge (including is_self via src/nudge.js -> sendNudge)
+      const gPoke = await onebot._handleAction("group_poke", { group_id: 987654321, user_id: 10003 }, "e11");
+      assert.equal(gPoke.retcode, 0);
+      const fPoke = await onebot._handleAction("friend_poke", { user_id: 888888 }, "e12");
+      assert.equal(fPoke.retcode, 0);
+      const { handlers: milkyHandlers } = require("../src/milky/actions");
+      const { runAction } = require("../src/adapter-session");
+      const selfNudge = await runAction(milky, milkyHandlers.send_friend_nudge, { user_id: 888888, is_self: true });
+      assert.deepEqual(selfNudge, {});
+
+      const pokes = sentOidbs.filter((o) => o.command === 0xed3 && o.service === 1).map((o) => decodePb(o.body));
+      assert.equal(pokes.length, 3);
+      assert.equal(pokes[0].varint(1), 10003n);
+      assert.equal(pokes[0].varint(2), 987654321n);
+      assert.equal(pokes[1].varint(1), 888888n);
+      assert.equal(pokes[1].varint(5), 888888n);
+      // is_self=true: targetUin is self (1732167820), friendUin is chatUin (888888)
+      assert.equal(pokes[2].varint(1), 1732167820n);
+      assert.equal(pokes[2].varint(5), 888888n);
     } finally {
       onebot.resetSession();
       milky.resetSession();

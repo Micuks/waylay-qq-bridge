@@ -263,14 +263,19 @@ class ProtocolSession {
         }
         return { result: 0 };
       },
-      sendPoke: async (peer, targetUin) => {
+      sendNudge: async (peer, targetUin, chatUin) => {
         const uin = Number(targetUin || this._resolveUin(peer?.peerUid));
         if (peer?.chatType === 2) {
-          await oidb.sendPoke(this.protocolClient, uin, { groupUin: Number(peer.peerUid) });
+          const groupUin = Number(chatUin || peer.peerUid);
+          await oidb.sendPoke(this.protocolClient, uin, { groupUin });
         } else {
-          await oidb.sendPoke(this.protocolClient, uin, { friendUin: uin });
+          const friendUin = Number(chatUin || this._resolveUin(peer?.peerUid) || uin);
+          await oidb.sendPoke(this.protocolClient, uin, { friendUin });
         }
-        return { result: 0 };
+        return { result: 0, errMsg: "" };
+      },
+      sendPoke: async (peer, targetUin) => {
+        return this._msgService.sendNudge(peer, targetUin, peer?.chatType === 2 ? peer.peerUid : targetUin);
       },
       sendForwardNodes: async (peer, nodes) => {
         const isGroup = peer.chatType === 2;
@@ -466,7 +471,7 @@ class ProtocolSession {
           const uid = this._resolveUid(u);
           if (uid) map.set(String(u), uid);
         }
-        return map;
+        return { uidInfo: map };
       },
       getUinByUid: async (_tag, uids) => {
         const map = new Map();
@@ -474,7 +479,7 @@ class ProtocolSession {
           const uin = this._resolveUin(id);
           if (uin) map.set(String(id), uin);
         }
-        return map;
+        return { uinInfo: map };
       },
       getUserSimpleInfo: async (_force, uids) => {
         const resultMap = new Map();
@@ -506,7 +511,7 @@ class ProtocolSession {
         if (resultMap.size > 0) {
           this._emitKernelEvent("nodeIKernelProfileListener", "onProfileSimpleChanged", resultMap);
         }
-        return { result: 0 };
+        return { result: 0, profileMap: resultMap };
       },
       getPsKeys: async (domains) => oidb.fetchPsKeys(this.protocolClient, domains),
     };
