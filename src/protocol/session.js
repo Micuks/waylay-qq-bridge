@@ -14,7 +14,7 @@ const {
 const { registerImageFile, downloadFile } = require("../onebot/message");
 
 const MAX_MSG_META_CACHE = 5000;
-const MEDIA_CACHE_DIR = "/tmp/waylay-media";
+const MEDIA_CACHE_DIR = "/tmp/waylay-protocol-media";
 
 /**
  * NTQQ-compatible service facade backed by ProtocolClient (Phase 2 + Phase 3).
