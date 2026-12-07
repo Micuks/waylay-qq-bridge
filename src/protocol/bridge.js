@@ -243,12 +243,19 @@ class ProtocolBridge {
         lastError: "",
       };
       try { if (this.qrcodePath && fs.existsSync(this.qrcodePath)) fs.unlinkSync(this.qrcodePath); } catch {}
-      this.onebotAdapter?.notifyLogin?.();
-      this.milkyAdapter?.notifyLogin?.();
+      const notifyAdapters = () => {
+        if (!this.isOnline()) return;
+        this.onebotAdapter?.notifyLogin?.();
+        this.milkyAdapter?.notifyLogin?.();
+      };
       if (this.config.protocolAutoBootstrap !== false) {
-        this._bootstrapPromise = this.session.bootstrap().catch((err) => {
-          console.warn(`[protocol] Post-online bootstrap warning: ${err.message}`);
-        });
+        this._bootstrapPromise = this.session.bootstrap()
+          .catch((err) => {
+            console.warn(`[protocol] Post-online bootstrap warning: ${err.message}`);
+          })
+          .finally(notifyAdapters);
+      } else {
+        notifyAdapters();
       }
     });
 

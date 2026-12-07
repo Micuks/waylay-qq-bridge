@@ -187,12 +187,13 @@ class ProtocolClient extends EventEmitter {
   /**
    * Send a raw SSO protobuf packet (also backs BridgeServer send_pb).
    */
-  async sendRawSso(cmd, payloadBuf, { timeoutMs = 10000, requestType = RequestType.D2Auth, encryptType = EncryptType.WithD2Key } = {}) {
+  async sendRawSso(cmd, payloadBuf, { timeoutMs = 10000, requestType = RequestType.D2Auth, encryptType = EncryptType.WithD2Key, ssoReservedMsgType = 32 } = {}) {
     return this.callService(
       {
         cmd,
         requestType,
         encryptType,
+        ssoReservedMsgType,
         build: () => (Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf || [])),
         parse: (_ctx, resp) => resp,
       },
@@ -203,9 +204,9 @@ class ProtocolClient extends EventEmitter {
   /**
    * Send an OidbSvcTrpcTcp request and unwrap its Oidb response envelope.
    */
-  async callOidb(command, service, bodyBuf = Buffer.alloc(0), { reserved = false, timeoutMs = 10000 } = {}) {
+  async callOidb(command, service, bodyBuf = Buffer.alloc(0), { reserved = false, timeoutMs = 10000, ssoReservedMsgType = 32 } = {}) {
     const cmd = `OidbSvcTrpcTcp.0x${command.toString(16)}_${service}`;
-    const raw = await this.sendRawSso(cmd, encodeOidb(command, service, bodyBuf, reserved), { timeoutMs });
+    const raw = await this.sendRawSso(cmd, encodeOidb(command, service, bodyBuf, reserved), { timeoutMs, ssoReservedMsgType });
     const parsed = decodeOidb(raw);
     if (parsed.result !== 0) {
       throw new Error(`OIDB ${cmd} failed (result=${parsed.result}: ${parsed.message})`);

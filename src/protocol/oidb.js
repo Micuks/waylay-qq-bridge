@@ -237,7 +237,7 @@ async function fetchUserInfoByUin(client, uin) {
       w.message(3, (kw) => kw.varint(1, k));
     }
   });
-  return parseUserInfoResp(await client.callOidb(0xfe1, 2, body, { reserved: true }));
+  return parseUserInfoResp(await client.callOidb(0xfe1, 2, body, { reserved: true, ssoReservedMsgType: 0 }));
 }
 
 async function fetchUserInfoByUid(client, uid) {

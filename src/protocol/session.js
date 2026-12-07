@@ -127,10 +127,13 @@ class ProtocolSession {
   /** Bootstrap self nickname, group list, friend list, and Highway upload servers right after login. */
   async bootstrap() {
     const uin = this.protocolClient.session.uin;
+    const uid = this.protocolClient.session.uid;
     if (uin) {
-      this.recordUinUid(uin, this.protocolClient.session.uid);
+      this.recordUinUid(uin, uid);
       try {
-        const self = await oidb.fetchUserInfoByUin(this.protocolClient, uin);
+        const self = uid
+          ? await oidb.fetchUserInfoByUid(this.protocolClient, uid)
+          : await oidb.fetchUserInfoByUin(this.protocolClient, uin);
         if (self?.nickname) {
           this.bridge.selfInfo.nickName = self.nickname;
         }
