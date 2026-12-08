@@ -548,4 +548,154 @@ describe("Protocol mode config, client lifecycle, and BridgeServer integration",
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("ProtocolClient disables proactive renewal timer by default and safely restores online session on proactive renewal failure", async () => {
+    const session = new SessionStore({ deviceName: "test-host" });
+    session.uin = 1732167820;
+    session.uid = "u_mock_1732";
+    session.updateCredentials({
+      a1: Buffer.from("11".repeat(16), "hex"),
+      a2: Buffer.from("22".repeat(16), "hex"),
+      d2: Buffer.from("33".repeat(16), "hex"),
+      d2Key: crypto.randomBytes(16),
+    });
+
+    let socketCount = 0;
+    let easyLoginOutcome = "unusual_device";
+    let qrStarted = 0;
+
+    const client = new ProtocolClient({
+      session,
+      signClient: {
+        shouldSign: () => false,
+        fetchAppInfo: async () => null,
+      },
+      aliveIntervalMs: 5000,
+      createSocket: () => {
+        socketCount += 1;
+        const sock = new MockSocket();
+        queueMicrotask(() => sock.emit("connect"));
+        return sock;
+      },
+      logger: { log() {}, warn() {}, error() {} },
+    });
+
+    const origStartQr = client.startQrLogin.bind(client);
+    client.startQrLogin = async (opts) => {
+      qrStarted += 1;
+      return origStartQr(opts);
+    };
+
+    client.callService = async (service) => {
+      if (service.cmd === "trpc.qq_new_tech.status_svc.StatusService.Register") {
+        return { message: "register success" };
+      }
+      if (service.cmd === "trpc.login.ecdh.EcdhService.SsoKeyExchange") {
+        return { sessionTicket: Buffer.from("sig"), sessionKey: Buffer.alloc(16, 1) };
+      }
+      if (service.cmd === "trpc.login.ecdh.EcdhService.SsoNTLoginEasyLogin") {
+        if (easyLoginOutcome === "unusual_device") {
+          return { status: "unusual_device", unusualSig: Buffer.from("unusual") };
+        }
+        throw new Error("simulated EasyLogin timeout");
+      }
+      return {};
+    };
+
+    try {
+      assert.equal(client.sessionRenewIntervalMs, 0);
+      await client.start();
+      assert.equal(client.isOnline, true);
+      assert.equal(client._renewTimer, null);
+      assert.equal(socketCount, 1);
+
+      // Proactive renewal hitting unusual_device must NOT enter QR login and must restore online session
+      const res1 = await client.renewSession({ proactive: true });
+      assert.equal(res1.status, "kept_existing");
+      assert.equal(res1.reason, "unusual_device");
+      assert.equal(qrStarted, 0);
+      assert.equal(client.isOnline, true);
+      assert.equal(client._authenticating, false);
+      assert.ok(client._heartbeatTimer !== null);
+      assert.ok(socketCount >= 3); // 1 initial + 1 fresh renewal + 1 fresh restore
+
+      // Proactive renewal throwing an error must also restore online session
+      easyLoginOutcome = "error";
+      const res2 = await client.renewSession({ proactive: true });
+      assert.equal(res2.status, "kept_existing");
+      assert.match(res2.reason, /simulated EasyLogin timeout/);
+      assert.equal(qrStarted, 0);
+      assert.equal(client.isOnline, true);
+      assert.equal(client._authenticating, false);
+      assert.ok(client._heartbeatTimer !== null);
+    } finally {
+      await client.stop();
+    }
+  });
+
+  test("Reactive renewSession preserves _authenticating during QR polling and clears it on expiry", async () => {
+    const session = new SessionStore({ deviceName: "test-host" });
+    session.uin = 1732167820;
+    session.uid = "u_mock_1732";
+    session.updateCredentials({
+      a1: Buffer.from("11".repeat(16), "hex"),
+      a2: Buffer.from("22".repeat(16), "hex"),
+      d2: Buffer.from("33".repeat(16), "hex"),
+      d2Key: crypto.randomBytes(16),
+    });
+
+    const client = new ProtocolClient({
+      session,
+      signClient: {
+        shouldSign: () => false,
+        fetchAppInfo: async () => null,
+      },
+      qrPollIntervalMs: 15,
+      createSocket: () => {
+        const sock = new MockSocket();
+        queueMicrotask(() => sock.emit("connect"));
+        return sock;
+      },
+      logger: { log() {}, warn() {}, error() {} },
+    });
+
+    client.callService = async (service) => {
+      if (service.cmd === "trpc.login.ecdh.EcdhService.SsoKeyExchange") {
+        return { sessionTicket: Buffer.from("sig"), sessionKey: Buffer.alloc(16, 1) };
+      }
+      if (service.cmd === "trpc.login.ecdh.EcdhService.SsoNTLoginEasyLogin") {
+        return { status: "unusual_device", unusualSig: Buffer.from("unusual") };
+      }
+      if (service.cmd === "wtlogin.trans_emp") {
+        if (!session.qrSig?.length) {
+          return { qrSig: Buffer.from("qrsig"), qrCodePng: Buffer.from("png"), qrCodeUrl: "https://qr" };
+        }
+        return { state: QRCodeState.CODE_EXPIRED, stateName: "CODE_EXPIRED", confirmed: false };
+      }
+      return {};
+    };
+
+    try {
+      const expired = new Promise((resolve, reject) => {
+        const guard = setTimeout(() => reject(new Error("timed out waiting for qrExpired")), 2000);
+        client.once("qrExpired", () => {
+          clearTimeout(guard);
+          resolve();
+        });
+      });
+      const res = await client.renewSession();
+      assert.equal(res.status, "unusual_device");
+      assert.equal(client._authenticating, true);
+      assert.ok(client._qrPollAbort !== null);
+
+      await expired;
+      // Allow finally block in _pollQrState to settle
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(client._authenticating, false);
+      assert.equal(client._qrPollAbort, null);
+      assert.equal(client.getCurrentQRCode(), null);
+    } finally {
+      await client.stop();
+    }
+  });
 });

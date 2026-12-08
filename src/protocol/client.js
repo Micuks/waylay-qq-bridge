@@ -39,7 +39,11 @@ const HEARTBEAT_EVERY_N_ALIVES = 27; // 270s
 const DEFAULT_QR_POLL_INTERVAL_MS = 2500;
 const DEFAULT_RECONNECT_INITIAL_MS = 2000;
 const DEFAULT_RECONNECT_MAX_MS = 30000;
-const DEFAULT_SESSION_RENEW_INTERVAL_MS = 18 * 3600 * 1000; // proactive renewal every 18h
+// Disabled by default: healthy NTQQ D2/A2 sessions stay alive via heartbeat,
+// whereas periodic proactive EasyLogin can trigger unusual_device QR challenges
+// and disrupt a working session. Reactive A1 renewal on startup/reconnect/ticket
+// rejection remains enabled when autoRenewSession is true.
+const DEFAULT_SESSION_RENEW_INTERVAL_MS = 0;
 
 class SsoServiceError extends Error {
   constructor(cmd, retCode, extra = "") {
@@ -277,8 +281,10 @@ class ProtocolClient extends EventEmitter {
 
   /**
    * Renew A2/D2/D2Key using saved encryptedA1 via KeyExchange + NTLogin.EasyLogin on a fresh TCP connection.
+   * When `proactive` is true, any failure or unusual-device challenge restores the existing
+   * D2/A2 session instead of forcing a QR login or stranding the client offline.
    */
-  async renewSession() {
+  async renewSession({ proactive = false } = {}) {
     if (!this.session.hasRenewalCredentials()) {
       throw new Error("No encryptedA1 available for session renewal");
     }
@@ -286,8 +292,10 @@ class ProtocolClient extends EventEmitter {
     this._stopSessionRenewal();
     this._online = false;
     this._authenticating = true;
+    let handoffToQr = false;
 
     try {
+      this.transport.disconnect(new Error("Renewing session"));
       await this.transport.connect();
       const kx = await this.callService(createKeyExchangeService(), { authenticating: true });
       this.session.keySig = kx.sessionTicket;
@@ -301,18 +309,54 @@ class ProtocolClient extends EventEmitter {
         this._authenticating = false;
         await this._goOnline();
         this.emit("sessionRenewed", { uin: this.session.uin });
-        return;
+        return { status: "renewed" };
       }
       if (res.status === "unusual_device") {
+        if (proactive) {
+          this.log.warn(
+            "[protocol] Proactive EasyLogin requires unusual-device confirmation; restoring existing session"
+          );
+          await this._restoreExistingSessionAfterProactiveFailure();
+          return { status: "kept_existing", reason: "unusual_device" };
+        }
         this.log.warn("[protocol] EasyLogin requires unusual-device QR confirmation");
+        handoffToQr = true;
         await this.startQrLogin({ unusualSig: res.unusualSig });
-        return;
+        return { status: "unusual_device" };
       }
       throw new Error(
         `EasyLogin failed (${res.error.errCode}): ${res.error.title} ${res.error.content}`.trim()
       );
+    } catch (err) {
+      if (proactive && !this._stopped) {
+        this.log.warn(
+          `[protocol] Proactive session renewal failed (${err.message}); restoring existing session`
+        );
+        await this._restoreExistingSessionAfterProactiveFailure();
+        return { status: "kept_existing", reason: err.message };
+      }
+      throw err;
     } finally {
-      this._authenticating = false;
+      if (!handoffToQr) {
+        this._authenticating = false;
+      }
+    }
+  }
+
+  async _restoreExistingSessionAfterProactiveFailure() {
+    if (this._stopped) return;
+    this._authenticating = false;
+    if (!this.session.hasOnlineCredentials()) {
+      this._scheduleReconnect();
+      return;
+    }
+    try {
+      this.transport.disconnect(new Error("Restoring session after proactive renewal"));
+      await this.transport.connect();
+      await this._goOnline();
+    } catch (err) {
+      this.log.warn(`[protocol] Failed to restore existing session (${err.message}); scheduling reconnect`);
+      this._scheduleReconnect();
     }
   }
 
@@ -364,72 +408,79 @@ class ProtocolClient extends EventEmitter {
 
   async _pollQrState(controller, unusualSig) {
     let lastState = null;
-    while (!controller.cancelled && !this._stopped) {
-      await new Promise((resolve) => {
-        controller.timer = setTimeout(resolve, this.qrPollIntervalMs);
-        controller.timer.unref?.();
-      });
-      if (controller.cancelled || this._stopped) return;
+    try {
+      while (!controller.cancelled && !this._stopped) {
+        await new Promise((resolve) => {
+          controller.timer = setTimeout(resolve, this.qrPollIntervalMs);
+          controller.timer.unref?.();
+        });
+        if (controller.cancelled || this._stopped) return;
 
-      const res = await this.callService(createQueryQrCodeStateService(), { authenticating: true });
-      if (controller.cancelled || this._stopped) return;
+        const res = await this.callService(createQueryQrCodeStateService(), { authenticating: true });
+        if (controller.cancelled || this._stopped) return;
 
-      if (res.state !== lastState) {
-        lastState = res.state;
-        this.emit("qrState", { state: res.state, stateName: res.stateName });
-        if (res.state === QRCodeState.WAITING_FOR_CONFIRMATION) {
-          this.log.log("[protocol] QR scanned, waiting for phone confirmation...");
+        if (res.state !== lastState) {
+          lastState = res.state;
+          this.emit("qrState", { state: res.state, stateName: res.stateName });
+          if (res.state === QRCodeState.WAITING_FOR_CONFIRMATION) {
+            this.log.log("[protocol] QR scanned, waiting for phone confirmation...");
+          }
+        }
+
+        if (res.confirmed) {
+          if (this.expectedUin && res.uin !== this.expectedUin) {
+            this._qrCurrentPng = null;
+            throw new Error(`Confirmed uin ${res.uin} does not match expectedUin ${this.expectedUin}`);
+          }
+          this.log.log(`[protocol] QR confirmed for uin=${res.uin}`);
+          this.session.uin = res.uin;
+          this.session.tgtgt = res.tgtgt;
+          this.session.encryptedA1 = res.encryptedA1;
+          this.session.noPicSig = res.noPicSig;
+
+          if (!unusualSig) {
+            const loginRes = await this.callService(createPcLoginService(), { authenticating: true });
+            this.session.uid = loginRes.uid;
+            this.session.updateCredentials({
+              a1: loginRes.encryptedA1,
+              a2: loginRes.a2,
+              d2: loginRes.d2,
+              d2Key: loginRes.d2Key,
+            });
+          } else {
+            const unusualRes = await this.callService(createUnusualEasyLoginService(), { authenticating: true });
+            if (unusualRes.status !== "success") {
+              throw new Error(
+                `UnusualEasyLogin failed (${unusualRes.error.errCode}): ${unusualRes.error.content}`
+              );
+            }
+            this.session.updateCredentials(unusualRes.tickets);
+          }
+
+          this._persistSession();
+          this._qrPollAbort = null;
+          this._authenticating = false;
+          await this._goOnline();
+          return;
+        }
+
+        if (res.state === QRCodeState.CODE_EXPIRED) {
+          this._qrCurrentPng = null;
+          this.log.warn("[protocol] QR code expired");
+          this.emit("qrExpired");
+          return;
+        }
+        if (res.state === QRCodeState.CANCELLED) {
+          this._qrCurrentPng = null;
+          this.log.warn("[protocol] QR login cancelled by user");
+          this.emit("qrCancelled");
+          return;
         }
       }
-
-      if (res.confirmed) {
-        if (this.expectedUin && res.uin !== this.expectedUin) {
-          this._qrCurrentPng = null;
-          throw new Error(`Confirmed uin ${res.uin} does not match expectedUin ${this.expectedUin}`);
-        }
-        this.log.log(`[protocol] QR confirmed for uin=${res.uin}`);
-        this.session.uin = res.uin;
-        this.session.tgtgt = res.tgtgt;
-        this.session.encryptedA1 = res.encryptedA1;
-        this.session.noPicSig = res.noPicSig;
-
-        if (!unusualSig) {
-          const loginRes = await this.callService(createPcLoginService(), { authenticating: true });
-          this.session.uid = loginRes.uid;
-          this.session.updateCredentials({
-            a1: loginRes.encryptedA1,
-            a2: loginRes.a2,
-            d2: loginRes.d2,
-            d2Key: loginRes.d2Key,
-          });
-        } else {
-          const unusualRes = await this.callService(createUnusualEasyLoginService(), { authenticating: true });
-          if (unusualRes.status !== "success") {
-            throw new Error(
-              `UnusualEasyLogin failed (${unusualRes.error.errCode}): ${unusualRes.error.content}`
-            );
-          }
-          this.session.updateCredentials(unusualRes.tickets);
-        }
-
-        this._persistSession();
+    } finally {
+      if (this._qrPollAbort === controller) {
         this._qrPollAbort = null;
         this._authenticating = false;
-        await this._goOnline();
-        return;
-      }
-
-      if (res.state === QRCodeState.CODE_EXPIRED) {
-        this._qrCurrentPng = null;
-        this.log.warn("[protocol] QR code expired");
-        this.emit("qrExpired");
-        return;
-      }
-      if (res.state === QRCodeState.CANCELLED) {
-        this._qrCurrentPng = null;
-        this.log.warn("[protocol] QR login cancelled by user");
-        this.emit("qrCancelled");
-        return;
       }
     }
   }
@@ -479,7 +530,7 @@ class ProtocolClient extends EventEmitter {
     this._renewTimer = setTimeout(() => {
       if (!this._online || this._stopped) return;
       this.log.log("[protocol] Starting proactive session renewal...");
-      this.renewSession().catch((err) => {
+      this.renewSession({ proactive: true }).catch((err) => {
         this.log.warn(`[protocol] Proactive session renewal failed: ${err.message}`);
       });
     }, this.sessionRenewIntervalMs);
@@ -555,6 +606,9 @@ class ProtocolClient extends EventEmitter {
     if (tryRenew && this.autoRenewSession && this.session.hasRenewalCredentials() && !this._stopped) {
       this.renewSession().catch((err) => {
         this.log.warn(`[protocol] Recovery session renewal failed: ${err.message}`);
+        if (!this._stopped && !this._online && !this._qrPollAbort) {
+          this._scheduleReconnect();
+        }
       });
     }
   }

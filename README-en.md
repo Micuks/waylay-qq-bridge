@@ -170,7 +170,7 @@ environment:
 | `SIGN_API_TOKEN` | — | Optional Bearer token for the signing server. |
 | `PROTOCOL_DATA_DIR` | `~/.config/waylay-protocol` | Directory storing `session-store.json` in `protocol` mode. |
 | `PROTOCOL_APP_INFO` | — | Optional path to a custom `app-info.json` (auto-fetched from `/api/sign/appinfo` when omitted). |
-| `AUTO_RENEW_SESSION` | `true` | Proactively renew session tickets with saved A1 in `protocol` mode. |
+| `AUTO_RENEW_SESSION` | `true` | Automatically renew session tickets with saved A1 on reconnect or ticket rejection in `protocol` mode. |
 | `BRIDGE_PORT` | `13000` | Bridge WS/HTTP server port |
 | `BRIDGE_HOST` | `0.0.0.0` | Listen address |
 | `AUTO_LOGIN_QQ` | — | QQ number for quick login |

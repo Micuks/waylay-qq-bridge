@@ -170,7 +170,7 @@ environment:
 | `SIGN_API_TOKEN` | — | 签名服务可选 Bearer Token |
 | `PROTOCOL_DATA_DIR` | `~/.config/waylay-protocol` | `protocol` 模式票据持久化目录（存放 `session-store.json`） |
 | `PROTOCOL_APP_INFO` | — | 可选自定义 `app-info.json` 路径（未指定时自动向签名服 `/api/sign/appinfo` 获取） |
-| `AUTO_RENEW_SESSION` | `true` | `protocol` 模式是否自动使用 A1 定期续约票据 |
+| `AUTO_RENEW_SESSION` | `true` | `protocol` 模式在重连或票据失效时是否自动使用已保存的 A1 续约票据 |
 | `BRIDGE_PORT` | `13000` | Bridge WebSocket/HTTP 端口 |
 | `BRIDGE_HOST` | `0.0.0.0` | 监听地址 |
 | `AUTO_LOGIN_QQ` | — | 快速登录 QQ 号 |
