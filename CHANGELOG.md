@@ -2,6 +2,14 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.1] - 2026-12-08
+
+### 修复
+
+- 修复群聊与私聊戳一戳（OneBot v11 `group_poke` / `friend_poke` / `send_poke` 与 Milky `send_group_nudge` / `send_friend_nudge`，含私聊戳自己 `is_self`）：改用 `KernelMsgService.sendNudge`，并在纯协议模式 `ProtocolSession` 中同步补齐 `sendNudge` 与 `profileService.getUidByUin` / `getUinByUid` / `getUserSimpleInfo` 返回结构对齐（#11，感谢 @Tsuikyuu）。
+- 修复纯协议模式（`WAYLAY_MODE=protocol`）默认在上线 18 小时后主动触发 `EasyLogin` 续票、遇到 `unusual_device` 挑战时破坏原健康在线会话并停止心跳导致卡死离线的问题：默认关闭定时主动续票，健康会话依靠心跳保活，`AUTO_RENEW_SESSION=true` 仅在启动、断线重连或心跳被拒票时按需走 A1 续约。
+- 加固纯协议模式续票与扫码状态机：`renewSession` 强制使用全新 TCP 连接；显式开启定时主动续票遇到 `unusual_device` 或异常时自动回退恢复原在线会话与心跳；修复转入扫码轮询及过期/取消时的 `_authenticating` 状态清理，以及恢复续约失败后的重连兜底。
+
 ## [0.6.0] - 2026-12-07
 
 ### 新增
