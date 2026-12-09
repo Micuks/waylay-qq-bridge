@@ -23,12 +23,12 @@
 
 Waylay 是纯 JavaScript 实现的轻量 NTQQ 无头桥接，为机器人框架提供 OneBot v11 和 Milky 接口。支持三种运行模式，共用同一套协议适配器和 Web 控制台：
 
-- **`protocol`（推荐）**：纯 Node.js NTQQ 协议栈，无需 Electron、Xvfb 或本地 Linux QQ，仅需配合外部签名服务（如 [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server)），单进程内存约 100–150 MiB，可用轻量 `micuks/waylay:protocol` 镜像或直接 `node` 运行。
+- **`protocol`（推荐）**：纯 Node.js NTQQ 协议栈，无需 Electron、Xvfb 或本地 Linux QQ，仅需配合外部签名服务（如 [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server)），单进程内存约 100–150 MiB，可用轻量 `micuks/waylay:protocol` 镜像或直接 `node` 运行；**相比 `standalone` / `desktop` 内核模式，实测对风控掉线更稳定**，适合长期挂机。
 - **`desktop` / `standalone`**：基于 Linux QQ 的 `wrapper.node` 接入本地内核（需要完整镜像或宿主机安装 Linux QQ）。
 
 ## 项目特点
 
-- **纯协议轻量部署（推荐）** — `WAYLAY_MODE=protocol` 不依赖 Electron / Xvfb / `wrapper.node`，仅 1 个运行时依赖 (`ws`)，裸机 Node.js 或精简 `:protocol` 容器即可长跑
+- **纯协议轻量部署（推荐）** — `WAYLAY_MODE=protocol` 不依赖 Electron / Xvfb / `wrapper.node`，仅 1 个运行时依赖 (`ws`)，裸机 Node.js 或精简 `:protocol` 容器即可长跑，面对风控踢线明显比内核模式更稳
 - **多模式兼容** — 同一代码库支持 `protocol`（纯协议）、`desktop`（桌面托管）与 `standalone`（独立内核），按需切换
 - **快速查询** — 基于事件驱动的内存缓存，读操作亚毫秒级响应；`protocol` 模式支持 `msg-store.json` 轻量持久化，重启后仍可关联 `msgId ↔ seq` 完成撤回/精华/表态
 - **非阻塞 I/O** — NTV2 富媒体 Highway 上传下载、媒体缓存与音视频探测全部异步，不阻塞消息收发
@@ -51,7 +51,7 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11 / Milky) ←→ wrapper.n
 
 | `WAYLAY_MODE` | 登录与会话 |
 |---|---|
-| `protocol`（推荐） | 纯 Node.js 实现的 NTQQ 协议栈，不启动 Electron/Xvfb、不加载 `wrapper.node`，仅通过 `SIGN_API_URL` 对接签名服务（兼容 [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server) 与 Lagrange V2 `/api/sign/sec-sign`）。支持扫码/票据快登、心跳保活、断线/拒票按需 A1 续票、消息收发、NTV2 富媒体 Highway 上传下载、合并转发、消息表态、群精华、群文件与群管理，`msg-store.json` 持久化消息元数据。 |
+| `protocol`（推荐） | 纯 Node.js 实现的 NTQQ 协议栈，不启动 Electron/Xvfb、不加载 `wrapper.node`，仅通过 `SIGN_API_URL` 对接签名服务（兼容 [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server) 与 Lagrange V2 `/api/sign/sec-sign`）。**长跑抗风控表现优于内核模式**，支持扫码/票据快登、心跳保活、断线/拒票按需 A1 续票、消息收发、NTV2 富媒体 Highway 上传下载、合并转发、消息表态、群精华、群文件与群管理，`msg-store.json` 持久化消息元数据。 |
 | `desktop` | 在 Xvfb 中启动完整 Linux QQ 桌面客户端。QQ 管理引擎、会话和票据刷新。Waylay 在确认当前账号且消息、好友、群和资料服务就绪后注册监听。无法确认当前账号时，控制台提供二维码供用户确认。 |
 | `standalone`（兼容默认） | Waylay 加载本地 `wrapper.node` 内核，初始化引擎和会话，并管理连接及断线清理。 |
 
@@ -59,7 +59,7 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11 / Milky) ←→ wrapper.n
 
 普通踢线或鉴权失效后，即使设置了 `AUTO_RELOGIN=false`，桌面模式仍可在 QQ 自行登录后重新接入。安全踢线会暂停恢复，直到用户手动请求新二维码并完成登录。
 
-> **风险提示**：无论 `protocol`、`desktop` 还是 `standalone` 模式，本质上都属于非官方第三方接入，均无法保证免疫腾讯的风控或账号踢线。建议不要在主力大号上使用。
+> **风控说明**：实际长期运行中，`protocol` 模式对风控踢线的稳定性明显优于 `standalone` / `desktop` 模式（遇到频繁掉线建议优先切换 `protocol`）；但三种模式本质上均属于非官方第三方接入，无法保证绝对免疫腾讯风控，仍建议不要在主力大号上使用。
 
 ## Web 控制台
 

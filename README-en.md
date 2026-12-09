@@ -23,12 +23,12 @@
 
 Waylay is a lightweight, pure-JavaScript headless NTQQ bridge providing OneBot v11 and Milky interfaces for bot frameworks. It supports three runtime modes sharing the same protocol adapters and Web console:
 
-- **`protocol` (recommended)**: Pure-Node.js NTQQ wire protocol stack with no Electron, Xvfb, or local Linux QQ installation. Pairs with an external signing server (such as [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server)), runs in a single Node.js process (~100–150 MiB RAM), and ships with a slim `micuks/waylay:protocol` image.
+- **`protocol` (recommended)**: Pure-Node.js NTQQ wire protocol stack with no Electron, Xvfb, or local Linux QQ installation. Pairs with an external signing server (such as [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server)), runs in a single Node.js process (~100–150 MiB RAM), ships with a slim `micuks/waylay:protocol` image, and is **noticeably more stable against risk-control kicks** than `standalone` / `desktop` in long-running deployments.
 - **`desktop` / `standalone`**: Connects through Linux QQ's `wrapper.node` kernel module (requires the full Docker image or a local Linux QQ installation).
 
 ## Highlights
 
-- **Pure-protocol deployment (recommended)** — `WAYLAY_MODE=protocol` needs no Electron, Xvfb, or `wrapper.node`, keeps only 1 runtime dependency (`ws`), and runs directly on Node.js or the slim `:protocol` image
+- **Pure-protocol deployment (recommended)** — `WAYLAY_MODE=protocol` needs no Electron, Xvfb, or `wrapper.node`, keeps only 1 runtime dependency (`ws`), runs directly on Node.js or the slim `:protocol` image, and holds up much better against risk-control logouts than kernel modes
 - **Flexible runtime modes** — Switch between `protocol` (pure protocol), `desktop` (managed desktop QQ), and `standalone` (direct `wrapper.node`) in one codebase
 - **Fast queries** — Event-driven in-memory cache for sub-millisecond reads, plus lightweight `msg-store.json` persistence in `protocol` mode so `msgId ↔ seq` mappings survive restarts for recalls, essence messages, and reactions
 - **Non-blocking I/O** — Async NTV2 Highway media upload/download, local media cache, and audio/video probing
@@ -51,7 +51,7 @@ Bot Framework (Yunzai / Koishi) ←→ Waylay (OneBot v11 / Milky) ←→ wrappe
 
 | `WAYLAY_MODE` | Login and session ownership |
 |---|---|
-| `protocol` (recommended) | Pure-Node.js NTQQ wire protocol backend with no Electron, Xvfb, or local `wrapper.node`. Signs whitelisted SSO commands via `SIGN_API_URL` (compatible with [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server) and Lagrange V2 `/api/sign/sec-sign`). Supports QR & ticket relogin, heartbeat keep-alive, on-demand A1 renewal on reconnect/ticket rejection, messaging, NTV2 Highway media upload/download, forward messages, message reactions, essence messages, group files, group admin, and persistent `msg-store.json` metadata. |
+| `protocol` (recommended) | Pure-Node.js NTQQ wire protocol backend with no Electron, Xvfb, or local `wrapper.node`. Signs whitelisted SSO commands via `SIGN_API_URL` (compatible with [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server) and Lagrange V2 `/api/sign/sec-sign`). **More resilient to risk-control disconnects in practice**; supports QR & ticket relogin, heartbeat keep-alive, on-demand A1 renewal on reconnect/ticket rejection, messaging, NTV2 Highway media upload/download, forward messages, message reactions, essence messages, group files, group admin, and persistent `msg-store.json` metadata. |
 | `desktop` | The full Linux QQ desktop app runs under Xvfb. QQ manages its engine, session, and ticket refresh. Waylay attaches listeners after it can identify the current account and the message, buddy, group, and profile services are ready. If the account cannot be identified, the console offers a QR login for confirmation. |
 | `standalone` (legacy default) | Waylay loads local `wrapper.node`, initializes the engine and session, and manages the connection and its cleanup. |
 
@@ -59,7 +59,7 @@ All three modes support QR login, the Web console, OneBot v11, and Milky. Switch
 
 After a routine disconnect, desktop mode can observe QQ's own login and reattach even with `AUTO_RELOGIN=false`. A security kick pauses recovery until the user requests a fresh QR code and completes login.
 
-> **Risk notice**: None of `protocol`, `desktop`, or `standalone` mode can guarantee immunity from Tencent's risk control or forced logouts. Avoid running on a primary personal account.
+> **Risk-control note**: In practice, `protocol` mode is significantly more stable against risk-control kicks than `standalone` or `desktop` mode (switch to `protocol` first if you experience frequent disconnects). Even so, all three modes are unofficial third-party integrations and cannot guarantee absolute immunity from Tencent's risk control — avoid running on a primary personal account.
 
 ## Web Console
 
