@@ -21,38 +21,45 @@
 
 ## About
 
-Waylay connects bot frameworks to the Linux QQ kernel through `wrapper.node` in QQ's Electron process. Its two runtime modes share one image, the OneBot v11 and Milky interfaces, and the web console.
+Waylay is a lightweight, pure-JavaScript headless NTQQ bridge providing OneBot v11 and Milky interfaces for bot frameworks. It supports three runtime modes sharing the same protocol adapters and Web console:
+
+- **`protocol` (recommended)**: Pure-Node.js NTQQ wire protocol stack with no Electron, Xvfb, or local Linux QQ installation. Pairs with an external signing server (such as [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server)), runs in a single Node.js process (~100–150 MiB RAM), and ships with a slim `micuks/waylay:protocol` image.
+- **`desktop` / `standalone`**: Connects through Linux QQ's `wrapper.node` kernel module (requires the full Docker image or a local Linux QQ installation).
 
 ## Highlights
 
-- **Lightweight** — 13 source files, ~4,000 lines of plain JavaScript, 1 runtime dependency (`ws`)
-- **Fast queries** — Event-driven in-memory cache, sub-millisecond read responses
-- **Non-blocking I/O** — Async media downloads and audio/video probing, never blocks message processing
-- **Simple architecture** — Direct `wrapper.node` calls, no extra abstraction layers
-- **Standalone mode** — Waylay initializes the kernel and manages its own session for lightweight deployments
-- **Multi-protocol** — Built-in OneBot v11 and Milky protocol support
-- **Ready to deploy** — Docker one-liner, connects directly to Yunzai / Koishi
-- **Quick login** — Reuse login credentials saved by QQ when restarting a container
-- **LLOneBot compatible** — Also provides LLOneBot-compatible WebSocket protocol (port 13000)
+- **Pure-protocol deployment (recommended)** — `WAYLAY_MODE=protocol` needs no Electron, Xvfb, or `wrapper.node`, keeps only 1 runtime dependency (`ws`), and runs directly on Node.js or the slim `:protocol` image
+- **Flexible runtime modes** — Switch between `protocol` (pure protocol), `desktop` (managed desktop QQ), and `standalone` (direct `wrapper.node`) in one codebase
+- **Fast queries** — Event-driven in-memory cache for sub-millisecond reads, plus lightweight `msg-store.json` persistence in `protocol` mode so `msgId ↔ seq` mappings survive restarts for recalls, essence messages, and reactions
+- **Non-blocking I/O** — Async NTV2 Highway media upload/download, local media cache, and audio/video probing
+- **Multi-protocol** — Built-in OneBot v11 and Milky support, connecting directly to Yunzai / Koishi and other frameworks
+- **Fast relogin** — `protocol` mode persists `session-store.json` (`0600`) for automatic ticket relogin in seconds without rescanning; `desktop`/`standalone` reuse QQ's saved credentials
+- **LLOneBot compatible** — Also provides the LLOneBot-compatible WebSocket protocol (port 13000)
 - **Web console** — Built-in browser dashboard using the Waylay design system (landing + docs + login QR + `/api/status`), no extra service required
 
 ## How It Works
 
-```
-Bot Framework (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node ←→ QQ Server
+```text
+# Recommended: pure-protocol mode (WAYLAY_MODE=protocol)
+Bot Framework (Yunzai / Koishi) ←→ Waylay (Pure-JS Protocol) ←→ QQ MSF Server
+                                            ↕
+                                 Sign Server (SIGN_API_URL)
+
+# Kernel modes (WAYLAY_MODE=standalone / desktop)
+Bot Framework (Yunzai / Koishi) ←→ Waylay (OneBot v11 / Milky) ←→ wrapper.node ←→ QQ Server
 ```
 
 | `WAYLAY_MODE` | Login and session ownership |
 |---|---|
-| `standalone` (default) | Waylay loads the kernel, initializes the engine and session, and manages the connection and its cleanup. |
+| `protocol` (recommended) | Pure-Node.js NTQQ wire protocol backend with no Electron, Xvfb, or local `wrapper.node`. Signs whitelisted SSO commands via `SIGN_API_URL` (compatible with [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server) and Lagrange V2 `/api/sign/sec-sign`). Supports QR & ticket relogin, heartbeat keep-alive, on-demand A1 renewal on reconnect/ticket rejection, messaging, NTV2 Highway media upload/download, forward messages, message reactions, essence messages, group files, group admin, and persistent `msg-store.json` metadata. |
 | `desktop` | The full Linux QQ desktop app runs under Xvfb. QQ manages its engine, session, and ticket refresh. Waylay attaches listeners after it can identify the current account and the message, buddy, group, and profile services are ready. If the account cannot be identified, the console offers a QR login for confirmation. |
-| `protocol` | Pure-Node.js NTQQ wire protocol backend with no Electron, Xvfb, or local `wrapper.node`. Signs whitelisted SSO commands via `SIGN_API_URL` (e.g. `ntqq-sign-server`) and supports QR/ticket login, periodic A1 session renewal, messaging, NTV2 Highway media upload/download, forward messages, and group admin. Pair with slim `Dockerfile.protocol` for minimal footprint. |
+| `standalone` (legacy default) | Waylay loads local `wrapper.node`, initializes the engine and session, and manages the connection and its cleanup. |
 
-All three modes support QR login, the Web console, OneBot v11, and Milky. With the supplied Compose file, set `WAYLAY_MODE=desktop` or `WAYLAY_MODE=protocol` (with `SIGN_API_URL`) in `.env` and run `docker compose up -d`. `--mode=protocol` overrides the environment variable on the CLI. The dashboard and `GET /api/status` show the active mode.
+All three modes support QR login, the Web console, OneBot v11, and Milky. Switch modes via `WAYLAY_MODE` or `--mode=protocol` on the CLI. The dashboard and `GET /api/status` show the active mode.
 
 After a routine disconnect, desktop mode can observe QQ's own login and reattach even with `AUTO_RELOGIN=false`. A security kick pauses recovery until the user requests a fresh QR code and completes login.
 
-> **Risk notice**: None of `standalone`, `desktop`, or `protocol` mode can guarantee immunity from Tencent's risk control or forced logouts. Avoid running on a primary personal account.
+> **Risk notice**: None of `protocol`, `desktop`, or `standalone` mode can guarantee immunity from Tencent's risk control or forced logouts. Avoid running on a primary personal account.
 
 ## Web Console
 
@@ -74,7 +81,7 @@ The console uses the browser's Chinese or English preference and falls back to C
 
 ### Reading instance status
 
-- `status: "ok"` reports that the HTTP service is responding. `logged_in` means the kernel has identified the authenticated account. `session_ready` means its session is usable. Between QR confirmation and service attachment these values can be `true` and `false` respectively. An online session has both values set to `true` and an empty `offline_reason`. OneBot `get_status` and heartbeats use session readiness.
+- `status: "ok"` reports that the HTTP service is responding. `logged_in` means the kernel or protocol client has identified the authenticated account. `session_ready` means its session is usable. Between QR confirmation and service attachment these values can be `true` and `false` respectively. An online session has both values set to `true` and an empty `offline_reason`. OneBot `get_status` and heartbeats use session readiness.
 - `offline_reason` can report `msf_disconnected` (the MSF disconnect grace period elapsed), `liveness_probe_failed` (repeated probe failures), `msf_auth_invalid` (authentication expired), or `security_kick` (QQ requested a security check). A security kick pauses automatic relogin. Complete any confirmation in QQ, then use the login page to request and scan a new code.
 - `liveness.enabled` indicates whether periodic checks are enabled. `last_result` is `ok`, `failed` or `unknown` (inconclusive), and is `null` before the first check. `msf_status` is the last observed MSF state, with `1` meaning connected and `null` meaning unobserved. `last_check_at` and `last_ok_at` are Unix timestamps in milliseconds for the most recent check and success. Zero means no observation. `consecutive_failures` and `last_error` describe recent failures. Checks read local client services. A check without a usable reading leaves the success timestamp unchanged.
 - `qrcode_refreshable` indicates whether a user can request a code. `qrcode_available` indicates whether the current image can be fetched. Polling status or fetching the image is read-only.
@@ -94,22 +101,64 @@ The full visual system (palette, typography, components) is documented in [docs/
 
 ## Installation
 
-### Option 1: Docker Hub (Recommended)
+### Option 1: Pure-Protocol Mode (Recommended — no Electron or Linux QQ)
+
+Pure-protocol mode requires an external signing endpoint (`SIGN_API_URL`, such as [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server) or any Lagrange V2-compatible `/api/sign/sec-sign` & `/api/sign/appinfo` server).
+
+#### 1. Slim Docker Image (`:protocol`)
 
 ```bash
 docker run -d --name waylay \
+  --restart unless-stopped \
   -p 13000:13000 -p 3001:3001 \
+  -e WAYLAY_MODE=protocol \
+  -e SIGN_API_URL=http://host.docker.internal:8089 \
   -e ONEBOT_WS_PORT=3001 \
-  micuks/waylay:latest
+  -e 'ONEBOT_WS_REVERSE_URLS=["ws://host.docker.internal:2536/OneBotv11"]' \
+  --add-host=host.docker.internal:host-gateway \
+  -v waylay_protocol:/home/node/.config/waylay-protocol \
+  micuks/waylay:protocol
 ```
 
-Then visit `http://localhost:13000/qrcode` to scan the QR code and log in.
+> Also published on GHCR as `ghcr.io/micuks/waylay:protocol` (`amd64` / `arm64`, without Linux QQ or Xvfb).
 
-With parameters (quick login + reverse WS):
+Open `http://localhost:13000/qrcode` on first start to scan and sign in. Credentials are saved to `session-store.json` (`0600`) inside the mounted volume so future restarts relogin automatically in seconds without rescanning, and message metadata is persisted to `msg-store.json` in the same directory.
+
+#### 2. Bare-metal Node.js (Node ≥ 18, no QQ installation required)
+
+```bash
+git clone https://github.com/Micuks/waylay-qq-bridge.git
+cd waylay-qq-bridge
+npm install --omit=dev
+
+WAYLAY_MODE=protocol \
+SIGN_API_URL=http://127.0.0.1:8089 \
+PROTOCOL_DATA_DIR=./data \
+ONEBOT_WS_PORT=3001 \
+ONEBOT_WS_REVERSE_URLS='["ws://127.0.0.1:2536/OneBotv11"]' \
+node src/index.js --mode=protocol
+```
+
+#### 3. Docker Compose (supports `protocol` / `desktop` / `standalone`)
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/Micuks/waylay-qq-bridge/master/docker-compose.yml
+cat > .env <<'EOF'
+WAYLAY_MODE=protocol
+SIGN_API_URL=http://host.docker.internal:8089
+ONEBOT_WS_PORT=3001
+EOF
+docker compose up -d
+```
+
+### Option 2: Full Image (`standalone` / `desktop` kernel modes)
+
+If you prefer not to run a separate signing server and want Linux QQ (`wrapper.node`) inside the container, use the full `micuks/waylay:latest` image:
 
 ```bash
 docker run -d --name waylay \
   -p 13000:13000 -p 3001:3001 \
+  -e WAYLAY_MODE=desktop \
   -e AUTO_LOGIN_QQ=123456789 \
   -e ONEBOT_WS_PORT=3001 \
   -e 'ONEBOT_WS_REVERSE_URLS=["ws://host.docker.internal:2536/OneBotv11"]' \
@@ -118,15 +167,7 @@ docker run -d --name waylay \
   micuks/waylay:latest
 ```
 
-Or use Docker Compose:
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/Micuks/waylay-qq-bridge/master/docker-compose.yml
-# Edit docker-compose.yml as needed
-docker compose up -d
-```
-
-### Option 2: Install Script (Bare-metal Linux)
+### Option 3: Bare-metal Linux Install Script & Building from Source
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Micuks/waylay-qq-bridge/master/install.sh | sudo bash
@@ -141,20 +182,23 @@ curl -fsS http://localhost:13000/api/status  # Check the running instance
 journalctl -u waylay -f        # View logs
 ```
 
-### Option 3: Build from Source
+Build from source:
 
 ```bash
 git clone https://github.com/Micuks/waylay-qq-bridge.git
 cd waylay-qq-bridge
-# In docker-compose.yml, enable "build: ." and comment out the image line.
+# Slim protocol-only image:
+docker build -f Dockerfile.protocol -t waylay:protocol .
+# Or full image (enable "build: ." and comment out the image line in docker-compose.yml):
 docker compose up -d --build
 ```
 
 **Windows users**: See the [WSL Installation Guide](docs/wsl-guide.md)
 
-### Quick Login
+### Quick Login & Account Verification
 
-Set `AUTO_LOGIN_QQ` to the account number to try credentials already saved for that account. Open `/qrcode` when QQ requests a scan.
+- In `protocol` mode, credentials persist in `PROTOCOL_DATA_DIR/session-store.json` after the first QR scan for automatic fast relogin on restart; setting `AUTO_LOGIN_QQ` additionally verifies that the signed-in/cached UIN matches the expected account.
+- In `standalone` / `desktop` modes, set `AUTO_LOGIN_QQ` to the account number to try credentials already saved for that account. Open `/qrcode` when QQ requests a scan.
 
 ```yaml
 environment:

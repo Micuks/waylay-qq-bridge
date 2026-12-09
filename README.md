@@ -21,38 +21,45 @@
 
 ## 简介
 
-Waylay 在 Linux QQ 的 Electron 进程中通过 `wrapper.node` 连接 QQ 内核，为机器人框架提供 OneBot v11 和 Milky 接口。两种运行模式共用镜像、协议端口和 Web 控制台。
+Waylay 是纯 JavaScript 实现的轻量 NTQQ 无头桥接，为机器人框架提供 OneBot v11 和 Milky 接口。支持三种运行模式，共用同一套协议适配器和 Web 控制台：
+
+- **`protocol`（推荐）**：纯 Node.js NTQQ 协议栈，无需 Electron、Xvfb 或本地 Linux QQ，仅需配合外部签名服务（如 [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server)），单进程内存约 100–150 MiB，可用轻量 `micuks/waylay:protocol` 镜像或直接 `node` 运行。
+- **`desktop` / `standalone`**：基于 Linux QQ 的 `wrapper.node` 接入本地内核（需要完整镜像或宿主机安装 Linux QQ）。
 
 ## 项目特点
 
-- **轻量** — 13 个源文件、~4,000 行纯 JavaScript，仅 1 个运行时依赖 (`ws`)
-- **快速查询** — 基于事件驱动的内存缓存，读操作亚毫秒级响应
-- **非阻塞 I/O** — 媒体下载、音视频探测全部异步，不阻塞消息收发
-- **简洁架构** — 直接调用 `wrapper.node`，无额外抽象层
-- **独立模式** — Waylay 初始化内核并管理会话，适合轻量部署
-- **多协议** — 同时支持 OneBot v11 和 Milky 协议，兼容更多框架
-- **开箱即用** — Docker 一键部署，直连 Yunzai / Koishi 等主流框架
-- **快速登录** — 可在重启时使用 QQ 已保存的登录凭据
+- **纯协议轻量部署（推荐）** — `WAYLAY_MODE=protocol` 不依赖 Electron / Xvfb / `wrapper.node`，仅 1 个运行时依赖 (`ws`)，裸机 Node.js 或精简 `:protocol` 容器即可长跑
+- **多模式兼容** — 同一代码库支持 `protocol`（纯协议）、`desktop`（桌面托管）与 `standalone`（独立内核），按需切换
+- **快速查询** — 基于事件驱动的内存缓存，读操作亚毫秒级响应；`protocol` 模式支持 `msg-store.json` 轻量持久化，重启后仍可关联 `msgId ↔ seq` 完成撤回/精华/表态
+- **非阻塞 I/O** — NTV2 富媒体 Highway 上传下载、媒体缓存与音视频探测全部异步，不阻塞消息收发
+- **多协议** — 同时支持 OneBot v11 和 Milky 协议，直连 Yunzai / Koishi 等主流框架
+- **重启免扫码** — `protocol` 模式持久化 `session-store.json`（`0600` 权限），重启数秒自动快登；`desktop`/`standalone` 模式复用 QQ 凭据
 - **LLOneBot 兼容** — 同时提供 LLOneBot 兼容的 WebSocket 协议（端口 13000）
 - **Web 控制台** — 内置 Waylay 设计系统的浏览器面板（落地页 + 文档 + 登录二维码 + `/api/status` 实时状态），无需额外服务
 
 ## 工作原理
 
-```
-Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node ←→ QQ 服务器
+```text
+# 推荐：纯协议模式（WAYLAY_MODE=protocol）
+Bot 框架 (Yunzai / Koishi) ←→ Waylay (纯 JS 协议栈) ←→ QQ MSF 服务器
+                                       ↕
+                            签名服务 (SIGN_API_URL)
+
+# 内核模式（WAYLAY_MODE=standalone / desktop）
+Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11 / Milky) ←→ wrapper.node ←→ QQ 服务器
 ```
 
 | `WAYLAY_MODE` | 登录与会话 |
 |---|---|
-| `standalone`（默认） | Waylay 加载内核，初始化引擎和会话，并管理连接及断线清理。 |
+| `protocol`（推荐） | 纯 Node.js 实现的 NTQQ 协议栈，不启动 Electron/Xvfb、不加载 `wrapper.node`，仅通过 `SIGN_API_URL` 对接签名服务（兼容 [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server) 与 Lagrange V2 `/api/sign/sec-sign`）。支持扫码/票据快登、心跳保活、断线/拒票按需 A1 续票、消息收发、NTV2 富媒体 Highway 上传下载、合并转发、消息表态、群精华、群文件与群管理，`msg-store.json` 持久化消息元数据。 |
 | `desktop` | 在 Xvfb 中启动完整 Linux QQ 桌面客户端。QQ 管理引擎、会话和票据刷新。Waylay 在确认当前账号且消息、好友、群和资料服务就绪后注册监听。无法确认当前账号时，控制台提供二维码供用户确认。 |
-| `protocol` | 纯 Node.js 实现的 NTQQ 协议栈，不启动 Electron/Xvfb、不加载 `wrapper.node`，仅通过 `SIGN_API_URL` 对接签名服务（如 `ntqq-sign-server`）。支持扫码/票据快登、定期 A1 续票、消息收发、NTV2 富媒体 Highway 上传下载、合并转发及群管理，可用轻量 `Dockerfile.protocol` 运行。 |
+| `standalone`（兼容默认） | Waylay 加载本地 `wrapper.node` 内核，初始化引擎和会话，并管理连接及断线清理。 |
 
-三种模式均支持扫码登录、Web 控制台、OneBot v11 与 Milky。使用本仓库的 Compose 配置时，可在 `.env` 中设置 `WAYLAY_MODE=desktop` 或 `WAYLAY_MODE=protocol`（配合 `SIGN_API_URL`）后运行 `docker compose up -d`。命令行可用 `--mode=protocol` 覆盖环境变量。首页和 `GET /api/status` 均显示实际运行模式。
+三种模式均支持扫码登录、Web 控制台、OneBot v11 与 Milky。环境变量 `WAYLAY_MODE` 或命令行 `--mode=protocol` 可直接切换运行模式；首页和 `GET /api/status` 均显示实际运行模式。
 
 普通踢线或鉴权失效后，即使设置了 `AUTO_RELOGIN=false`，桌面模式仍可在 QQ 自行登录后重新接入。安全踢线会暂停恢复，直到用户手动请求新二维码并完成登录。
 
-> **风险提示**：无论 `standalone`、`desktop` 还是 `protocol` 模式，本质上都属于非官方第三方接入，均无法保证免疫腾讯的风控或账号踢线。建议不要在主力大号上使用。
+> **风险提示**：无论 `protocol`、`desktop` 还是 `standalone` 模式，本质上都属于非官方第三方接入，均无法保证免疫腾讯的风控或账号踢线。建议不要在主力大号上使用。
 
 ## Web 控制台
 
@@ -74,7 +81,7 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node ←�
 
 ### 如何解读状态
 
-- `status: "ok"` 表示 HTTP 服务可以响应。`logged_in` 表示内核已确认登录账号，`session_ready` 表示该账号的会话可用。扫码成功后，两者可能短暂为 `true` 和 `false`。判断在线请同时检查这两个字段和空的 `offline_reason`。OneBot 的 `get_status` 和心跳也使用会话就绪状态。
+- `status: "ok"` 表示 HTTP 服务可以响应。`logged_in` 表示内核或协议栈已确认登录账号，`session_ready` 表示该账号的会话可用。扫码成功后，两者可能短暂为 `true` 和 `false`。判断在线请同时检查这两个字段和空的 `offline_reason`。OneBot 的 `get_status` 和心跳也使用会话就绪状态。
 - `offline_reason` 包括 `msf_disconnected`（MSF 断开超过宽限期）、`liveness_probe_failed`（连续检测失败）、`msf_auth_invalid`（鉴权失效）和 `security_kick`（安全踢线）。安全踢线会暂停自动重登。在 QQ 中完成必要的确认后，可在登录页手动请求新码并扫码。
 - `liveness.enabled` 表示是否启用定时检测。`last_result` 为 `ok`、`failed` 或 `unknown`（读数不足），首次检测前为 `null`。`msf_status` 为最近观测到的 MSF 状态，`1` 表示已连接，`null` 表示尚无读数。`last_check_at` 和 `last_ok_at` 是最近检测及成功的 Unix 毫秒时间戳，`0` 表示尚无记录。`consecutive_failures` 和 `last_error` 记录连续失败次数和错误详情。检测读取客户端本地服务，未取得有效读数时不会更新成功时间。
 - `qrcode_refreshable` 表示可以手动请求二维码，`qrcode_available` 表示当前可取图。轮询状态及图片均为只读操作。
@@ -94,22 +101,64 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11) ←→ wrapper.node ←�
 
 ## 安装与部署
 
-### 方式一：Docker Hub 一键拉取（推荐）
+### 方式一：纯协议模式（推荐，轻量免 Electron / Linux QQ）
+
+纯协议模式需要一个外部签名服务地址（`SIGN_API_URL`，例如 [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server) 或任意兼容 Lagrange V2 `/api/sign/sec-sign` 与 `/api/sign/appinfo` 的服务）。
+
+#### 1. Docker 轻量镜像（`:protocol`）
 
 ```bash
 docker run -d --name waylay \
+  --restart unless-stopped \
   -p 13000:13000 -p 3001:3001 \
+  -e WAYLAY_MODE=protocol \
+  -e SIGN_API_URL=http://host.docker.internal:8089 \
   -e ONEBOT_WS_PORT=3001 \
-  micuks/waylay:latest
+  -e 'ONEBOT_WS_REVERSE_URLS=["ws://host.docker.internal:2536/OneBotv11"]' \
+  --add-host=host.docker.internal:host-gateway \
+  -v waylay_protocol:/home/node/.config/waylay-protocol \
+  micuks/waylay:protocol
 ```
 
-启动后访问 `http://localhost:13000/qrcode` 扫码登录。
+> 也可使用 GHCR 镜像：`ghcr.io/micuks/waylay:protocol`（支持 `amd64` / `arm64`，不含 Linux QQ 与 Xvfb）。
 
-带参数启动（快速登录 + 反向 WS）：
+首次启动后访问 `http://localhost:13000/qrcode` 扫码登录。登录凭据会自动保存至卷内的 `session-store.json`（`0600` 权限），后续重启数秒即可免扫码快登；消息映射会自动持久化到同目录的 `msg-store.json`。
+
+#### 2. 宿主机直接用 Node.js 运行（Node ≥ 18，无需装 QQ）
+
+```bash
+git clone https://github.com/Micuks/waylay-qq-bridge.git
+cd waylay-qq-bridge
+npm install --omit=dev
+
+WAYLAY_MODE=protocol \
+SIGN_API_URL=http://127.0.0.1:8089 \
+PROTOCOL_DATA_DIR=./data \
+ONEBOT_WS_PORT=3001 \
+ONEBOT_WS_REVERSE_URLS='["ws://127.0.0.1:2536/OneBotv11"]' \
+node src/index.js --mode=protocol
+```
+
+#### 3. Docker Compose（可一键切换 `protocol` / `desktop` / `standalone`）
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/Micuks/waylay-qq-bridge/master/docker-compose.yml
+cat > .env <<'EOF'
+WAYLAY_MODE=protocol
+SIGN_API_URL=http://host.docker.internal:8089
+ONEBOT_WS_PORT=3001
+EOF
+docker compose up -d
+```
+
+### 方式二：完整镜像（`standalone` / `desktop` 内核模式）
+
+如果你不想额外部署签名服务、希望直接在容器内运行 Linux QQ（`wrapper.node`），可使用包含 Linux QQ 与 Xvfb 的标准镜像 `micuks/waylay:latest`：
 
 ```bash
 docker run -d --name waylay \
   -p 13000:13000 -p 3001:3001 \
+  -e WAYLAY_MODE=desktop \
   -e AUTO_LOGIN_QQ=123456789 \
   -e ONEBOT_WS_PORT=3001 \
   -e 'ONEBOT_WS_REVERSE_URLS=["ws://host.docker.internal:2536/OneBotv11"]' \
@@ -118,15 +167,7 @@ docker run -d --name waylay \
   micuks/waylay:latest
 ```
 
-或使用 Docker Compose：
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/Micuks/waylay-qq-bridge/master/docker-compose.yml
-# 按需编辑 docker-compose.yml
-docker compose up -d
-```
-
-### 方式二：一键安装脚本（裸机 Linux）
+### 方式三：一键安装脚本（裸机 Linux 内核模式）与源码构建
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Micuks/waylay-qq-bridge/master/install.sh | sudo bash
@@ -141,20 +182,23 @@ curl -fsS http://localhost:13000/api/status  # 查看当前实例状态
 journalctl -u waylay -f        # 查看日志
 ```
 
-### 方式三：从源码构建
+从源码构建容器镜像：
 
 ```bash
 git clone https://github.com/Micuks/waylay-qq-bridge.git
 cd waylay-qq-bridge
-# 在 docker-compose.yml 中启用 build: . 并注释 image 行
+# 轻量纯协议镜像：
+docker build -f Dockerfile.protocol -t waylay:protocol .
+# 或完整镜像（在 docker-compose.yml 中启用 build: . 并注释 image 行）：
 docker compose up -d --build
 ```
 
 **Windows 用户**：请参阅 [WSL 安装指南](docs/wsl-guide.md)
 
-### 快速登录
+### 快速登录 / 账号校验
 
-设置 `AUTO_LOGIN_QQ` 为 QQ 号后，Waylay 可用该账号已保存的凭据尝试快捷登录。需要扫码时打开 `/qrcode`。
+- 在 `protocol` 模式下，首次扫码后凭据持久化到 `PROTOCOL_DATA_DIR/session-store.json`，重启自动使用已有票据快登；设置 `AUTO_LOGIN_QQ` 后还会校验扫码/缓存账号是否与预期 QQ 一致。
+- 在 `standalone` / `desktop` 模式下，设置 `AUTO_LOGIN_QQ` 为 QQ 号后，Waylay 可用该账号已保存的凭据尝试快捷登录。需要扫码时打开 `/qrcode`。
 
 ```yaml
 environment:
