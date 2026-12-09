@@ -168,7 +168,9 @@ environment:
 | `WAYLAY_MODE` | `standalone` | `standalone` 由 Waylay 初始化内核，`desktop` 连接桌面客户端，`protocol` 启用纯 JS 协议栈 |
 | `SIGN_API_URL` | — | `protocol` 模式必填，签名服务地址（兼容 `ntqq-sign-server` 与 Lagrange V2 `/api/sign/sec-sign`） |
 | `SIGN_API_TOKEN` | — | 签名服务可选 Bearer Token |
-| `PROTOCOL_DATA_DIR` | `~/.config/waylay-protocol` | `protocol` 模式票据持久化目录（存放 `session-store.json`） |
+| `PROTOCOL_DATA_DIR` | `~/.config/waylay-protocol` | `protocol` 模式数据持久化目录（存放 `session-store.json` 与 `msg-store.json`） |
+| `PROTOCOL_MSG_STORE_MAX` | `5000` | `protocol` 模式 `msgId ↔ seq` 持久化缓存上限条数 |
+| `PROTOCOL_MSG_STORE_RETAIN_DAYS` | `0` | `protocol` 模式消息元数据保留天数（`0` 表示仅按条数淘汰） |
 | `PROTOCOL_APP_INFO` | — | 可选自定义 `app-info.json` 路径（未指定时自动向签名服 `/api/sign/appinfo` 获取） |
 | `AUTO_RENEW_SESSION` | `true` | `protocol` 模式在重连或票据失效时是否自动使用已保存的 A1 续约票据 |
 | `BRIDGE_PORT` | `13000` | Bridge WebSocket/HTTP 端口 |

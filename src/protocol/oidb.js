@@ -404,6 +404,8 @@ async function fetchPsKeys(client, domains = []) {
   return out;
 }
 
+const oidbExt = require("./oidb-ext");
+
 module.exports = {
   UserInfoKey,
   permissionToNtRole,
@@ -426,4 +428,5 @@ module.exports = {
   deleteFriend,
   setMemberTitle,
   fetchPsKeys,
+  ...oidbExt,
 };

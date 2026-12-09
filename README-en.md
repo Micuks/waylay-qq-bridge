@@ -168,7 +168,9 @@ environment:
 | `WAYLAY_MODE` | `standalone` | `standalone` initializes the kernel in Waylay, `desktop` attaches to desktop QQ, `protocol` runs the pure-JS NTQQ protocol stack. |
 | `SIGN_API_URL` | — | Required for `protocol` mode. URL of the packet signing server (`ntqq-sign-server` or Lagrange V2 `/api/sign/sec-sign`). |
 | `SIGN_API_TOKEN` | — | Optional Bearer token for the signing server. |
-| `PROTOCOL_DATA_DIR` | `~/.config/waylay-protocol` | Directory storing `session-store.json` in `protocol` mode. |
+| `PROTOCOL_DATA_DIR` | `~/.config/waylay-protocol` | Directory storing `session-store.json` and `msg-store.json` in `protocol` mode. |
+| `PROTOCOL_MSG_STORE_MAX` | `5000` | Maximum persisted `msgId ↔ seq` entries in `protocol` mode. |
+| `PROTOCOL_MSG_STORE_RETAIN_DAYS` | `0` | Retention window in days for persisted message metadata (`0` = count-based eviction only). |
 | `PROTOCOL_APP_INFO` | — | Optional path to a custom `app-info.json` (auto-fetched from `/api/sign/appinfo` when omitted). |
 | `AUTO_RENEW_SESSION` | `true` | Automatically renew session tickets with saved A1 on reconnect or ticket rejection in `protocol` mode. |
 | `BRIDGE_PORT` | `13000` | Bridge WS/HTTP server port |

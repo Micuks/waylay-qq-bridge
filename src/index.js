@@ -41,6 +41,8 @@ function parseConfig(argv = process.argv, env = process.env) {
     signApiToken: env.SIGN_API_TOKEN || "",
     protocolDataDir: env.PROTOCOL_DATA_DIR || "",
     protocolAppInfoPath: env.PROTOCOL_APP_INFO || "",
+    protocolMsgStoreMaxEntries: parseNonNegativeInt(env.PROTOCOL_MSG_STORE_MAX, 5000) || 5000,
+    protocolMsgStoreRetainDays: parseNonNegativeInt(env.PROTOCOL_MSG_STORE_RETAIN_DAYS, 0),
     autoRenewSession: String(env.AUTO_RENEW_SESSION ?? "").trim().toLowerCase() !== "false",
 
     // OneBot v11 config

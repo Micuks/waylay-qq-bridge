@@ -8,6 +8,7 @@ const { DEFAULT_LINUX_APP_INFO, normalizeAppInfo } = require("./app-info");
 const { SessionStore } = require("./session-store");
 const { ProtocolClient } = require("./client");
 const { ProtocolSession } = require("./session");
+const { MsgMetaStore } = require("./msg-store");
 const { decodePushMsg } = require("./message");
 
 function loadAppInfoOverride(appInfoPath) {
@@ -52,6 +53,15 @@ class ProtocolBridge {
     const dataDir = config.protocolDataDir || path.join(os.homedir(), ".config", "waylay-protocol");
     this.dataDir = dataDir;
     this.sessionPath = path.join(dataDir, "session-store.json");
+    const msgStorePath = config.protocolMsgStorePath !== undefined
+      ? config.protocolMsgStorePath
+      : (config.protocolPersistMsgStore === false ? "" : path.join(dataDir, "msg-store.json"));
+    this.msgStorePath = msgStorePath;
+    const retainDays = Number(config.protocolMsgStoreRetainDays) || 0;
+    this.msgStore = config.msgStore || MsgMetaStore.load(msgStorePath, {
+      maxEntries: config.protocolMsgStoreMaxEntries,
+      retainMs: retainDays > 0 ? retainDays * 86400 * 1000 : 0,
+    });
 
     const appInfo = config.protocolAppInfoPath
       ? loadAppInfoOverride(config.protocolAppInfoPath)
@@ -233,7 +243,7 @@ class ProtocolBridge {
       this.packageJSON = { version: this.client.appInfo.currentVersion };
       this.sessionReady = true;
       this.offlineReason = "";
-      this.session = new ProtocolSession(this, this.client);
+      this.session = new ProtocolSession(this, this.client, { msgStore: this.msgStore });
       this._liveness = {
         lastResult: "ok",
         msfStatus: 1,
@@ -366,6 +376,11 @@ class ProtocolBridge {
   }
 
   async stop(opts) {
+    try {
+      this.msgStore?.close?.();
+    } catch (err) {
+      console.warn(`[protocol] Failed to flush msg store on stop: ${err.message}`);
+    }
     await this.client.stop(opts);
   }
 

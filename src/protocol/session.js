@@ -12,6 +12,7 @@ const {
   buildForwardArkJson,
 } = require("./richmedia");
 const { registerImageFile, downloadFile } = require("../onebot/message");
+const { MsgMetaStore } = require("./msg-store");
 
 const MAX_MSG_META_CACHE = 5000;
 const MEDIA_CACHE_DIR = "/tmp/waylay-protocol-media";
@@ -23,7 +24,7 @@ const MEDIA_CACHE_DIR = "/tmp/waylay-protocol-media";
  * src/milky/actions.js so both OneBot v11 and Milky work without adapter changes.
  */
 class ProtocolSession {
-  constructor(bridge, client, { highwayFetch = null } = {}) {
+  constructor(bridge, client, { highwayFetch = null, msgStore = null } = {}) {
     this.isProtocolSession = true;
     this.bridge = bridge;
     this.protocolClient = client;
@@ -33,11 +34,11 @@ class ProtocolSession {
 
     this._uinToUid = new Map();
     this._uidToUin = new Map();
-    this._msgMeta = new Map(); // msgId -> { chatType, groupUin, peerUid, msgSeq, clientSeq, random, timestamp }
-    this._seqToMsgId = new Map(); // "chatType:peerKey:seq" -> msgId
+    this._msgStore = msgStore || bridge?.msgStore || new MsgMetaStore({ maxEntries: MAX_MSG_META_CACHE });
     this._mediaNodes = new Map(); // elementId or md5 -> { indexNodeBuf, isGroup, kind, fileName, md5Hex }
     this._memberScenes = new Map(); // sceneId -> { groupCode, done }
     this._sceneSeq = 0;
+    this._fileReqSeq = 0;
     this._msgListeners = new Set();
 
     this._msgService = this._buildMsgService();
@@ -57,25 +58,19 @@ class ProtocolSession {
 
   recordMsgMeta(msgId, meta) {
     if (!msgId || !meta) return;
-    const id = String(msgId);
-    this._msgMeta.set(id, meta);
-    const peerKey = meta.chatType === 2 ? String(meta.groupUin || "") : String(meta.peerUid || "");
-    if (peerKey && meta.msgSeq) {
-      this._seqToMsgId.set(`${meta.chatType}:${peerKey}:${meta.msgSeq}`, id);
-    }
-    if (this._msgMeta.size > MAX_MSG_META_CACHE) {
-      const oldest = this._msgMeta.keys().next().value;
-      const oldMeta = this._msgMeta.get(oldest);
-      this._msgMeta.delete(oldest);
-      if (oldMeta) {
-        const oldPeer = oldMeta.chatType === 2 ? String(oldMeta.groupUin || "") : String(oldMeta.peerUid || "");
-        this._seqToMsgId.delete(`${oldMeta.chatType}:${oldPeer}:${oldMeta.msgSeq}`);
-      }
-    }
+    this._msgStore.record(msgId, meta);
+  }
+
+  getMsgMeta(msgId) {
+    return this._msgStore.get(msgId);
   }
 
   resolveMsgIdBySeq(chatType, peerKey, seq) {
-    return this._seqToMsgId.get(`${chatType}:${peerKey}:${seq}`) || `${chatType}_${peerKey}_${seq}`;
+    return this._msgStore.resolveMsgIdBySeq(chatType, peerKey, seq) || `${chatType}_${peerKey}_${seq}`;
+  }
+
+  flushMsgStore() {
+    this._msgStore.flush();
   }
 
   recordIncomingMedia(rawMessage) {
@@ -246,7 +241,7 @@ class ProtocolSession {
       recallMsg: async (peer, msgIds) => {
         const list = Array.isArray(msgIds) ? msgIds : [msgIds];
         for (const id of list) {
-          const meta = this._msgMeta.get(String(id));
+          const meta = this.getMsgMeta(id);
           if (peer.chatType === 2) {
             const seq = meta?.msgSeq ?? Number(String(id).split("_").pop());
             if (!seq) throw new Error(`Cannot resolve group msgSeq for recall: ${id}`);
@@ -262,6 +257,31 @@ class ProtocolSession {
           }
         }
         return { result: 0 };
+      },
+      setEmojiLike: async (peer, msgSeq, emojiId, emojiType, isAdd = true) => {
+        if (peer?.chatType !== 2) {
+          throw new Error("Message reactions are only supported for group messages");
+        }
+        const groupUin = Number(peer.peerUid);
+        const seq = Number(msgSeq);
+        if (!groupUin || !seq) {
+          throw new Error("Missing groupUin or msgSeq for setEmojiLike");
+        }
+        await oidb.setGroupMessageReaction(this.protocolClient, groupUin, seq, String(emojiId), {
+          isAdd: isAdd !== false,
+          emojiType: emojiType !== undefined && emojiType !== null ? Number(emojiType) : undefined,
+        });
+        return { result: 0, errMsg: "" };
+      },
+      setEssenceMessage: async (groupCode, msgSeq, msgRandom, isSet = true) => {
+        const groupUin = Number(groupCode);
+        const seq = Number(msgSeq);
+        const random = Number(msgRandom) || 0;
+        if (!groupUin || !seq) {
+          throw new Error("Missing groupCode or msgSeq for setEssenceMessage");
+        }
+        const res = await oidb.setGroupEssence(this.protocolClient, groupUin, seq, random, isSet !== false);
+        return { result: 0, wording: res?.wording || "" };
       },
       sendNudge: async (peer, targetUin, chatUin) => {
         const uin = Number(targetUin || this._resolveUin(peer?.peerUid));
@@ -530,8 +550,102 @@ class ProtocolSession {
 
   _buildRichMediaService() {
     return {
-      getGroupFileList: async () => { throw new Error("Group files API not yet implemented in protocol mode"); },
-      getGroupSpace: async () => { throw new Error("Group space API not yet implemented in protocol mode"); },
+      getGroupFileList: (groupCode, param = {}) => {
+        const reqId = ++this._fileReqSeq;
+        const folderId = param?.folderId || "/";
+        const startIndex = Number(param?.startIndex) || 0;
+        const fileCount = Number(param?.fileCount) || 100;
+        Promise.resolve()
+          .then(async () => {
+            const { files, folders } = await oidb.fetchGroupFileList(this.protocolClient, Number(groupCode), {
+              folderId,
+              startIndex,
+              fileCount,
+            });
+            const item = [
+              ...folders.map((folderInfo) => ({ folderInfo })),
+              ...files.map((fileInfo) => ({ fileInfo })),
+            ];
+            this._emitKernelEvent("nodeIKernelRichMediaListener", "onGroupFileInfoUpdate", {
+              reqId,
+              retCode: 0,
+              item,
+            });
+          })
+          .catch((err) => {
+            this._emitKernelEvent("nodeIKernelRichMediaListener", "onGroupFileInfoUpdate", {
+              reqId,
+              retCode: Number(err?.retCode) || -1,
+              item: [],
+            });
+          });
+        return reqId;
+      },
+      getGroupSpace: async (groupCode) => {
+        const { totalSpace, usedSpace } = await oidb.fetchGroupFileSpace(this.protocolClient, Number(groupCode));
+        return {
+          result: 0,
+          groupSpaceResult: {
+            totalSpace,
+            usedSpace,
+          },
+        };
+      },
+      getGroupFileCount: async (groupCode) => {
+        return oidb.fetchGroupFileCount(this.protocolClient, Number(groupCode));
+      },
+      getGroupFileUrl: async (groupCode, fileId, busId = 102, fileName = "") => {
+        return oidb.fetchGroupFileDownloadUrl(this.protocolClient, Number(groupCode), String(fileId), {
+          busId: Number(busId) || 102,
+          fileName: String(fileName || ""),
+        });
+      },
+      deleteGroupFile: async (groupCode, busIds, fileIds, parentFolderId = "/") => {
+        const files = Array.isArray(fileIds) ? fileIds : [fileIds];
+        const buses = Array.isArray(busIds) ? busIds : [busIds];
+        for (let i = 0; i < files.length; i++) {
+          const fid = files[i];
+          if (!fid) continue;
+          await oidb.deleteGroupFile(this.protocolClient, Number(groupCode), String(fid), {
+            busId: Number(buses[i] ?? buses[0] ?? 102) || 102,
+            parentFolderId,
+          });
+        }
+        return { result: 0 };
+      },
+      moveGroupFile: async (groupCode, busIds, fileIds, targetFolderId = "/", parentFolderId = "/") => {
+        const files = Array.isArray(fileIds) ? fileIds : [fileIds];
+        const buses = Array.isArray(busIds) ? busIds : [busIds];
+        for (let i = 0; i < files.length; i++) {
+          const fid = files[i];
+          if (!fid) continue;
+          await oidb.moveGroupFile(
+            this.protocolClient,
+            Number(groupCode),
+            String(fid),
+            targetFolderId || "/",
+            {
+              busId: Number(buses[i] ?? buses[0] ?? 102) || 102,
+              parentFolderId,
+            }
+          );
+        }
+        return { result: 0 };
+      },
+      createGroupFolder: async (groupCode, folderName, parentFolderId = "/") => {
+        const created = await oidb.createGroupFolder(this.protocolClient, Number(groupCode), String(folderName), {
+          parentFolderId,
+        });
+        return { result: 0, ...created };
+      },
+      deleteGroupFolder: async (groupCode, folderId) => {
+        await oidb.deleteGroupFolder(this.protocolClient, Number(groupCode), String(folderId));
+        return { result: 0 };
+      },
+      renameGroupFolder: async (groupCode, folderId, newName) => {
+        await oidb.renameGroupFolder(this.protocolClient, Number(groupCode), String(folderId), String(newName));
+        return { result: 0 };
+      },
     };
   }
 }

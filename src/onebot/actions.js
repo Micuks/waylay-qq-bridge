@@ -463,16 +463,29 @@ async function sendMessage(peer, message, bridge, eventTranslator) {
 }
 
 handlers.delete_msg = async (params, bridge, eventTranslator) => {
-  const shortId = Number(params.message_id);
-  const msgId = eventTranslator.resolveShortId(shortId);
-  if (!msgId || !bridge.session) return null;
+  if (!bridge.session) return null;
+  const rawId = params.message_id;
+  const shortId = Number(rawId);
+  const resolved = Number.isFinite(shortId) ? eventTranslator.resolveShortId(shortId) : null;
+  const msgId = resolved || (typeof rawId === "string" && rawId.includes("_") ? rawId : "");
+  if (!msgId) return null;
 
   // Need to find the message to get peer info
-  const cached = eventTranslator.getCachedMsg(shortId);
+  const cached = Number.isFinite(shortId) ? eventTranslator.getCachedMsg(shortId) : null;
+  let peer = null;
   if (cached) {
-    const peer = cached.group_id
+    peer = cached.group_id
       ? { chatType: 2, peerUid: String(cached._peerUid || cached.group_id), guildId: "" }
       : { chatType: cached._chatType || 1, peerUid: String(cached._peerUid || eventTranslator.getUidByUin(cached.user_id) || cached.user_id), guildId: "" };
+  } else if (typeof bridge.session.getMsgMeta === "function") {
+    const meta = bridge.session.getMsgMeta(msgId);
+    if (meta) {
+      peer = meta.chatType === 2
+        ? { chatType: 2, peerUid: String(meta.groupUin || ""), guildId: "" }
+        : { chatType: meta.chatType || 1, peerUid: String(meta.peerUid || meta.peerUin || ""), guildId: "" };
+    }
+  }
+  if (peer && peer.peerUid) {
     try {
       await bridge.session.getMsgService().recallMsg(peer, [msgId]);
     } catch (e) {
@@ -953,8 +966,79 @@ handlers.send_group_sign = async () => null;
 handlers.download_file = async () => ({ file: "" });
 handlers.get_group_honor_info = async () => ({});
 handlers.get_essence_msg_list = async () => ({ msg_list: [] });
-handlers.set_essence_msg = async () => null;
-handlers.delete_essence_msg = async () => null;
+
+function resolveGroupMessageTarget(params, bridge, eventTranslator) {
+  const rawId = params?.message_id;
+  const shortId = Number(rawId);
+  const resolved = Number.isFinite(shortId) ? eventTranslator?.resolveShortId?.(shortId) : null;
+  const msgId = resolved || (typeof rawId === "string" && rawId.includes("_") ? rawId : "");
+  const cached = Number.isFinite(shortId) ? eventTranslator?.getCachedMsg?.(shortId) : null;
+  const meta = msgId && typeof bridge.session?.getMsgMeta === "function"
+    ? bridge.session.getMsgMeta(msgId)
+    : null;
+
+  let groupId = String(params?.group_id || meta?.groupUin || cached?.group_id || "");
+  let msgSeq = Number(params?.message_seq || meta?.msgSeq || cached?._msgSeq || 0);
+  const random = Number(params?.random || meta?.random || cached?._msgRandom || 0);
+
+  if ((!groupId || !msgSeq) && typeof msgId === "string") {
+    const parts = msgId.split("_");
+    if (parts.length === 3 && parts[0] === "2") {
+      if (!groupId) groupId = parts[1];
+      if (!msgSeq) msgSeq = Number(parts[2]) || 0;
+    }
+  }
+  return { msgId, groupId, msgSeq, random };
+}
+
+handlers.set_msg_emoji_like = async (params, bridge, eventTranslator) => {
+  if (!bridge.session) throw new Error("Session not ready");
+  const emojiId = params.emoji_id ?? params.code ?? "";
+  if (emojiId === "" || emojiId === null || emojiId === undefined) {
+    throw new Error("Missing emoji_id");
+  }
+  const { groupId, msgSeq } = resolveGroupMessageTarget(params, bridge, eventTranslator);
+  if (!groupId || !msgSeq) {
+    throw new Error("Cannot resolve group_id and message sequence for set_msg_emoji_like");
+  }
+  const isAdd = params.set !== undefined
+    ? Boolean(params.set)
+    : (params.is_add !== undefined ? Boolean(params.is_add) : (params.likes !== undefined ? Boolean(params.likes) : true));
+  const msgService = bridge.session.getMsgService();
+  if (typeof msgService.setEmojiLike !== "function") {
+    throw new Error("set_msg_emoji_like is not supported in this mode");
+  }
+  const peer = { chatType: 2, peerUid: String(groupId), guildId: "" };
+  await withTimeout(
+    msgService.setEmojiLike(peer, msgSeq, String(emojiId), params.emoji_type, isAdd),
+    10000
+  );
+  return null;
+};
+
+handlers.set_essence_msg = async (params, bridge, eventTranslator) => {
+  if (!bridge.session) return null;
+  const msgService = bridge.session.getMsgService();
+  if (typeof msgService.setEssenceMessage !== "function") return null;
+  const { groupId, msgSeq, random } = resolveGroupMessageTarget(params, bridge, eventTranslator);
+  if (!groupId || !msgSeq) {
+    throw new Error("Cannot resolve group_id and message sequence for set_essence_msg");
+  }
+  await withTimeout(msgService.setEssenceMessage(groupId, msgSeq, random, true), 10000);
+  return null;
+};
+
+handlers.delete_essence_msg = async (params, bridge, eventTranslator) => {
+  if (!bridge.session) return null;
+  const msgService = bridge.session.getMsgService();
+  if (typeof msgService.setEssenceMessage !== "function") return null;
+  const { groupId, msgSeq, random } = resolveGroupMessageTarget(params, bridge, eventTranslator);
+  if (!groupId || !msgSeq) {
+    throw new Error("Cannot resolve group_id and message sequence for delete_essence_msg");
+  }
+  await withTimeout(msgService.setEssenceMessage(groupId, msgSeq, random, false), 10000);
+  return null;
+};
 /**
  * Helper: call getGroupFileList and wait for the onGroupFileInfoUpdate callback.
  * Returns { files, folders } in OneBot v11 format.
@@ -1018,14 +1102,17 @@ handlers.get_group_file_system_info = async (params, bridge, eventTranslator) =>
   if (!groupCode) return {};
   try {
     const richMediaService = bridge.session.getRichMediaService();
-    const [spaceResult, { files }] = await Promise.all([
+    const hasCountApi = typeof richMediaService.getGroupFileCount === "function";
+    const [spaceResult, countOrFiles] = await Promise.all([
       withTimeout(richMediaService.getGroupSpace(groupCode), 10000),
-      fetchGroupFiles(bridge, eventTranslator, groupCode),
+      hasCountApi
+        ? withTimeout(richMediaService.getGroupFileCount(groupCode), 10000)
+        : fetchGroupFiles(bridge, eventTranslator, groupCode),
     ]);
     const space = spaceResult?.groupSpaceResult || {};
     return {
-      file_count: files.length,
-      limit_count: 10000,
+      file_count: hasCountApi ? Number(countOrFiles?.fileCount) || 0 : countOrFiles.files.length,
+      limit_count: hasCountApi ? Number(countOrFiles?.limitCount) || 10000 : 10000,
       used_space: Number(space.usedSpace) || 0,
       total_space: Number(space.totalSpace) || 0,
     };
@@ -1060,9 +1147,28 @@ handlers.get_group_files_by_folder = async (params, bridge, eventTranslator) => 
   }
 };
 
-// get_group_file_url: NTQQ wrapper.node does not expose a direct file URL API.
-// Returns empty — callers should use upload_group_file / download via the QQ client.
-handlers.get_group_file_url = async () => ({ url: "" });
+handlers.get_group_file_url = async (params, bridge) => {
+  if (!bridge.session) return { url: "" };
+  const groupCode = String(params.group_id || "");
+  const fileId = String(params.file_id || "");
+  const busId = params.busid || params.bus_id || 102;
+  const fileName = String(params.file_name || params.name || "");
+  if (!groupCode || !fileId) return { url: "" };
+  const richMediaService = bridge.session.getRichMediaService();
+  if (typeof richMediaService.getGroupFileUrl !== "function") {
+    return { url: "" };
+  }
+  try {
+    const res = await withTimeout(
+      richMediaService.getGroupFileUrl(groupCode, fileId, busId, fileName),
+      10000
+    );
+    return { url: res?.url || "" };
+  } catch (e) {
+    console.warn("[onebot-actions] get_group_file_url error:", e.message);
+    return { url: "" };
+  }
+};
 handlers.upload_group_file = async (params, bridge, eventTranslator) => {
   const groupId = String(params.group_id || "");
   const file = params.file || "";
