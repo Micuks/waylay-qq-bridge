@@ -3,16 +3,21 @@
 const fs = require("fs");
 const { ntToOneBot, segmentsToRawMessage, registerImageFile } = require("./message");
 
+const DEFAULT_MAX_MSG_ID_MAP = 10000;
+
 /**
  * Translates NTQQ kernel listener events into OneBot v11 events.
  *
  * Returns an array of OB11 event objects (can be 0 or more per kernel event).
  */
 class EventTranslator {
-  constructor(bridge, lastMessageId = 0) {
+  constructor(bridge, lastMessageId = 0, { maxMsgIdMap = DEFAULT_MAX_MSG_ID_MAP } = {}) {
     this.bridge = bridge;
     // msgId -> short id (int32) for OneBot compatibility
     this._msgIdCounter = lastMessageId;
+    this._maxMsgIdMap = Number.isInteger(maxMsgIdMap) && maxMsgIdMap > 0
+      ? maxMsgIdMap
+      : DEFAULT_MAX_MSG_ID_MAP;
     this._msgIdMap = new Map(); // msgId -> shortId
     this._shortIdMap = new Map(); // shortId -> msgId
     this._msgCache = new Map(); // shortId -> msg data
@@ -134,11 +139,25 @@ class EventTranslator {
 
   /** Create a short int32 message ID from NTQQ's string msgId */
   createShortId(msgId) {
-    if (this._msgIdMap.has(msgId)) return this._msgIdMap.get(msgId);
+    if (this._msgIdMap.has(msgId)) {
+      const shortId = this._msgIdMap.get(msgId);
+      // Refresh recency so frequently referenced messages survive eviction
+      this._msgIdMap.delete(msgId);
+      this._msgIdMap.set(msgId, shortId);
+      return shortId;
+    }
     this._msgIdCounter = (this._msgIdCounter + 1) & 0x7fffffff;
+    if (this._msgIdCounter === 0) this._msgIdCounter = 1;
     const shortId = this._msgIdCounter;
     this._msgIdMap.set(msgId, shortId);
     this._shortIdMap.set(shortId, msgId);
+    while (this._msgIdMap.size > this._maxMsgIdMap) {
+      const [oldMsgId, oldShortId] = this._msgIdMap.entries().next().value;
+      this._msgIdMap.delete(oldMsgId);
+      if (this._shortIdMap.get(oldShortId) === oldMsgId) {
+        this._shortIdMap.delete(oldShortId);
+      }
+    }
     return shortId;
   }
 
@@ -847,4 +866,4 @@ class EventTranslator {
   }
 }
 
-module.exports = { EventTranslator };
+module.exports = { EventTranslator, DEFAULT_MAX_MSG_ID_MAP };

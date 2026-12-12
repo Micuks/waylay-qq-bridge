@@ -2,16 +2,21 @@
 
 const { ntToMilky } = require("./message");
 
+const DEFAULT_MAX_MSG_ID_MAP = 10000;
+
 /**
  * Translates NTQQ kernel listener events into Milky protocol events.
  *
  * Milky event envelope: { event_type, time, self_id, data }
  */
 class MilkyEventTranslator {
-  constructor(bridge, lastMessageId = 0) {
+  constructor(bridge, lastMessageId = 0, { maxMsgIdMap = DEFAULT_MAX_MSG_ID_MAP } = {}) {
     this.bridge = bridge;
     // message_seq counter (int64 range, exposed as number)
     this._seqCounter = lastMessageId;
+    this._maxMsgIdMap = Number.isInteger(maxMsgIdMap) && maxMsgIdMap > 0
+      ? maxMsgIdMap
+      : DEFAULT_MAX_MSG_ID_MAP;
     this._msgIdToSeq = new Map(); // NTQQ msgId -> seq
     this._seqToMsgId = new Map(); // seq -> NTQQ msgId
     this._msgCache = new Map(); // seq -> msg data
@@ -73,11 +78,24 @@ class MilkyEventTranslator {
   }
 
   createSeq(msgId) {
-    if (this._msgIdToSeq.has(msgId)) return this._msgIdToSeq.get(msgId);
+    if (this._msgIdToSeq.has(msgId)) {
+      const seq = this._msgIdToSeq.get(msgId);
+      // Refresh recency so frequently referenced messages survive eviction
+      this._msgIdToSeq.delete(msgId);
+      this._msgIdToSeq.set(msgId, seq);
+      return seq;
+    }
     this._seqCounter++;
     const seq = this._seqCounter;
     this._msgIdToSeq.set(msgId, seq);
     this._seqToMsgId.set(seq, msgId);
+    while (this._msgIdToSeq.size > this._maxMsgIdMap) {
+      const [oldMsgId, oldSeq] = this._msgIdToSeq.entries().next().value;
+      this._msgIdToSeq.delete(oldMsgId);
+      if (this._seqToMsgId.get(oldSeq) === oldMsgId) {
+        this._seqToMsgId.delete(oldSeq);
+      }
+    }
     return seq;
   }
 
@@ -566,4 +584,4 @@ class MilkyEventTranslator {
   }
 }
 
-module.exports = { MilkyEventTranslator };
+module.exports = { MilkyEventTranslator, DEFAULT_MAX_MSG_ID_MAP };

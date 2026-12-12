@@ -99,7 +99,7 @@ class ProtocolSession {
         if (entry.md5Hex) this._mediaNodes.set(entry.md5Hex, entry);
       }
     }
-    if (this._mediaNodes.size > MAX_MSG_META_CACHE) {
+    while (this._mediaNodes.size > MAX_MSG_META_CACHE) {
       const oldest = this._mediaNodes.keys().next().value;
       this._mediaNodes.delete(oldest);
     }
@@ -650,4 +650,4 @@ class ProtocolSession {
   }
 }
 
-module.exports = { ProtocolSession };
+module.exports = { ProtocolSession, MAX_MSG_META_CACHE };
