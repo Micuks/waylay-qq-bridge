@@ -32,6 +32,11 @@ class OneBotAdapter {
 
     // Reverse WS connections
     this.reverseClients = new Map(); // url -> ws
+    this.reverseClientSelfIds = new Map(); // url -> selfId
+    this.reverseConnecting = new Set(); // url
+    this._reverseReconnectTimers = new Map(); // url -> timeout
+    this._reverseReconnectDelayMs =
+      Number(config?.wsReverseReconnectMs) > 0 ? Number(config.wsReverseReconnectMs) : 5000;
 
     // Heartbeat
     this._heartbeatTimer = null;
@@ -48,12 +53,8 @@ class OneBotAdapter {
       await this._startForwardWS();
     }
 
-    // Connect reverse WS if configured
-    if (this.config.wsReverseUrls?.length) {
-      for (const url of new Set(this.config.wsReverseUrls)) {
-        this._connectReverseWS(url);
-      }
-    }
+    // Start reverse WS if the QQ session is already online; otherwise notifyLogin() will connect
+    this._startReverseWS();
 
     // Start heartbeat
     this._heartbeatTimer = setInterval(() => this._sendHeartbeat(), 30000);
@@ -153,8 +154,78 @@ class OneBotAdapter {
 
   // ---- Reverse WebSocket Client ----
 
+  _getReverseIdentity() {
+    const rawUin = this.bridge.eventUin ?? this.bridge.selfInfo?.uin ?? "";
+    const selfId = String(rawUin || "").trim();
+    const online = typeof this.bridge.isOnline === "function"
+      ? this.bridge.isOnline()
+      : Boolean(selfId);
+    return { online, selfId };
+  }
+
+  _clearReverseReconnectTimer(url) {
+    const timer = this._reverseReconnectTimers.get(url);
+    if (timer) {
+      clearTimeout(timer);
+      this._reverseReconnectTimers.delete(url);
+    }
+  }
+
+  _clearAllReverseReconnectTimers() {
+    for (const timer of this._reverseReconnectTimers.values()) {
+      clearTimeout(timer);
+    }
+    this._reverseReconnectTimers.clear();
+  }
+
+  _scheduleReverseReconnect(url) {
+    if (this._stopped || this._reverseReconnectTimers.has(url)) return;
+    const { online, selfId } = this._getReverseIdentity();
+    if (!online || !selfId) return;
+
+    const timer = setTimeout(() => {
+      this._reverseReconnectTimers.delete(url);
+      this._connectReverseWS(url);
+    }, this._reverseReconnectDelayMs);
+    this._reverseReconnectTimers.set(url, timer);
+  }
+
+  _startReverseWS() {
+    if (this._stopped || !this.config.wsReverseUrls?.length) return;
+    const { online, selfId } = this._getReverseIdentity();
+    if (!online || !selfId) return;
+
+    for (const url of new Set(this.config.wsReverseUrls)) {
+      const current = this.reverseClients.get(url);
+      const currentSelfId = this.reverseClientSelfIds.get(url);
+      if (current && currentSelfId && currentSelfId !== selfId) {
+        this.reverseClients.delete(url);
+        this.reverseClientSelfIds.delete(url);
+        try { current.close(); } catch {}
+      }
+      this._connectReverseWS(url);
+    }
+  }
+
   _connectReverseWS(url) {
-    const headers = {};
+    if (this._stopped) return;
+    this._clearReverseReconnectTimer(url);
+
+    const { online, selfId } = this._getReverseIdentity();
+    if (!online || !selfId) return;
+
+    const current = this.reverseClients.get(url);
+    if (
+      (current && current.readyState !== WebSocket.CLOSED) ||
+      this.reverseConnecting.has(url)
+    ) {
+      return;
+    }
+
+    const headers = {
+      "X-Self-ID": selfId,
+      "X-Client-Role": "Universal",
+    };
     if (this.config.token) {
       headers.Authorization = `Bearer ${this.config.token}`;
     }
@@ -162,31 +233,50 @@ class OneBotAdapter {
     let ws, origin;
     try {
       origin = new URL(url).origin;
+      this.reverseConnecting.add(url);
       ws = new WebSocket(url, { headers });
     } catch {
+      this.reverseConnecting.delete(url);
       console.warn("[onebot] Invalid reverse WebSocket URL");
       return;
     }
     console.log(`[onebot] Connecting reverse WS to ${origin}...`);
 
     ws.on("open", () => {
+      this.reverseConnecting.delete(url);
+
+      const { online: stillOnline, selfId: currentSelfId } = this._getReverseIdentity();
+      if (this._stopped || !stillOnline || currentSelfId !== selfId) {
+        try { ws.close(); } catch {}
+        return;
+      }
+
       console.log(`[onebot] Reverse WS connected to ${origin}`);
       this.reverseClients.set(url, ws);
+      this.reverseClientSelfIds.set(url, selfId);
       this._sendLifecycle(ws);
     });
 
     ws.on("message", (raw) => this._handleMessage(ws, raw));
 
     ws.on("close", () => {
+      this.reverseConnecting.delete(url);
       console.log(`[onebot] Reverse WS disconnected from ${origin}`);
-      this.reverseClients.delete(url);
-      // Auto reconnect
-      setTimeout(() => this._connectReverseWS(url), 5000);
+      if (this.reverseClients.get(url) === ws) {
+        this.reverseClients.delete(url);
+        this.reverseClientSelfIds.delete(url);
+      }
+      // Auto reconnect only when still online
+      this._scheduleReverseReconnect(url);
     });
 
     ws.on("error", (e) => {
+      this.reverseConnecting.delete(url);
       console.error(`[onebot] Reverse WS error (${origin}):`, e.code || e.name);
-      this.reverseClients.delete(url);
+      if (this.reverseClients.get(url) === ws) {
+        this.reverseClients.delete(url);
+        this.reverseClientSelfIds.delete(url);
+      }
     });
   }
 
@@ -283,11 +373,12 @@ class OneBotAdapter {
     this._broadcast(event);
   }
 
-  /** Re-send lifecycle to all connections (called after login success) */
+  /** Re-send lifecycle to all connections and start reverse WS (called after login success) */
   notifyLogin() {
+    this._startReverseWS();
     const event = {
       time: Math.floor(Date.now() / 1000),
-      self_id: Number(this.bridge.eventUin ?? this.bridge.selfInfo.uin) || 0,
+      self_id: Number(this.bridge.eventUin ?? this.bridge.selfInfo?.uin) || 0,
       post_type: "meta_event",
       meta_event_type: "lifecycle",
       sub_type: "connect",
@@ -297,10 +388,39 @@ class OneBotAdapter {
   }
 
   resetSession() {
+    this._clearAllReverseReconnectTimers();
     this.memberPreload.reset();
     const previous = this.eventTranslator;
     previous.close();
     this.eventTranslator = new EventTranslator(this.bridge, previous._msgIdCounter);
+  }
+
+  async stop() {
+    this._stopped = true;
+    this._clearAllReverseReconnectTimers();
+    if (this._heartbeatTimer) {
+      clearInterval(this._heartbeatTimer);
+      this._heartbeatTimer = null;
+    }
+    this.memberPreload.reset();
+    for (const ws of this.reverseClients.values()) {
+      try { ws.close(); } catch {}
+    }
+    this.reverseClients.clear();
+    this.reverseClientSelfIds.clear();
+    this.reverseConnecting.clear();
+    for (const ws of this.forwardClients) {
+      try { ws.close(); } catch {}
+    }
+    this.forwardClients.clear();
+    if (this.wss) {
+      await new Promise((resolve) => this.wss.close(() => resolve()));
+      this.wss = null;
+    }
+    if (this.httpServer) {
+      await new Promise((resolve) => this.httpServer.close(() => resolve()));
+      this.httpServer = null;
+    }
   }
 }
 

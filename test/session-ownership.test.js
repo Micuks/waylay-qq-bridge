@@ -507,11 +507,15 @@ test("malformed Milky requests end with a client error", () => {
 });
 
 test("duplicate reverse endpoints start one connection and malformed configurations remain local", async (t) => {
-  const adapter = new OneBotAdapter({ wsReverseUrls: ["ws://localhost/one", "ws://localhost/one"] }, {});
+  const bridge = { selfInfo: { uin: "" }, isOnline: () => Boolean(bridge.selfInfo.uin) };
+  const adapter = new OneBotAdapter({ wsReverseUrls: ["ws://localhost/one", "ws://localhost/one"] }, bridge);
   const attempts = [];
   assert.doesNotThrow(() => adapter._connectReverseWS("bad-url"));
   adapter._connectReverseWS = (url) => attempts.push(url);
   t.after(() => clearInterval(adapter._heartbeatTimer));
   await adapter.start();
+  assert.deepEqual(attempts, []);
+  bridge.selfInfo.uin = "10001";
+  adapter.notifyLogin();
   assert.deepEqual(attempts, ["ws://localhost/one"]);
 });
