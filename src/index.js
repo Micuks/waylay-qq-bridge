@@ -2,6 +2,7 @@
 
 const { Bridge } = require("./bridge");
 const { resolveMode } = require("./mode");
+const { setMusicSignConfig } = require("./music-sign");
 const { VERSION } = require("./version");
 
 // --- Parse CLI arguments and environment ---
@@ -50,6 +51,8 @@ function parseConfig(argv = process.argv, env = process.env) {
     onebotWsHost: env.ONEBOT_WS_HOST || "0.0.0.0",
     onebotWsReverseUrls: parseJsonArray(env.ONEBOT_WS_REVERSE_URLS || ""),
     onebotToken: env.ONEBOT_TOKEN || "",
+    musicSignUrl: env.MUSIC_SIGN_URL || "",
+    musicSignToken: env.MUSIC_SIGN_TOKEN || "",
 
     // Milky protocol config
     milkyPort: parseInt(env.MILKY_HTTP_PORT || "0"),
@@ -73,6 +76,8 @@ function parseConfig(argv = process.argv, env = process.env) {
       config.onebotWsReverseUrls = parseJsonArray(arg.split("=").slice(1).join("="));
     }
     if (arg.startsWith("--onebot-token=")) config.onebotToken = arg.split("=")[1];
+    if (arg.startsWith("--music-sign-url=")) config.musicSignUrl = arg.split("=").slice(1).join("=");
+    if (arg.startsWith("--music-sign-token=")) config.musicSignToken = arg.split("=").slice(1).join("=");
     if (arg.startsWith("--milky-port=")) config.milkyPort = parseInt(arg.split("=")[1]);
     if (arg.startsWith("--milky-token=")) config.milkyToken = arg.split("=")[1];
     if (arg.startsWith("--milky-webhook=")) {
@@ -98,6 +103,7 @@ async function start(boot) {
   const { OneBotAdapter } = require("./onebot/adapter");
   const { MilkyAdapter } = require("./milky/adapter");
   const config = { ...parseConfig(), ...boot };
+  setMusicSignConfig({ url: config.musicSignUrl, token: config.musicSignToken });
 
   console.log(`=== waylay v${VERSION} ===`);
   console.log(`[main] Mode: ${config.mode}, bridge: ${config.host}:${config.port}`);

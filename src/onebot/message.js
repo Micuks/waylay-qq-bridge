@@ -10,6 +10,7 @@ const { exec } = require("child_process");
 const { promisify } = require("util");
 const execAsync = promisify(exec);
 const { VERSION } = require("../version");
+const { signMusicCard } = require("../music-sign");
 
 /**
  * NTQQ element <-> OneBot v11 message segment converter.
@@ -422,7 +423,7 @@ function convertElement(el, msg) {
 
 // ---- OneBot v11 segments -> NTQQ send elements ----
 
-async function oneBotToNt(segments, uidResolver) {
+async function oneBotToNt(segments, uidResolver, options) {
   if (!Array.isArray(segments)) {
     if (typeof segments === "string") {
       return [makeTextElement(segments)];
@@ -436,13 +437,13 @@ async function oneBotToNt(segments, uidResolver) {
       elements.push(makeTextElement(seg));
       continue;
     }
-    const el = await convertSegment(seg, uidResolver);
+    const el = await convertSegment(seg, uidResolver, options);
     if (el) elements.push(el);
   }
   return elements;
 }
 
-async function convertSegment(seg, uidResolver) {
+async function convertSegment(seg, uidResolver, options) {
   switch (seg.type) {
     case "text":
       return makeTextElement(seg.data?.text || "");
@@ -598,12 +599,17 @@ async function convertSegment(seg, uidResolver) {
       };
     }
 
-    case "json":
+    case "json": {
+      const raw = seg.data?.data;
+      const bytesData = typeof raw === "string"
+        ? raw
+        : (raw !== null && typeof raw === "object" ? JSON.stringify(raw) : "{}");
       return {
         elementType: 10,
         elementId: "",
-        arkElement: { bytesData: seg.data?.data || "{}", linkInfo: null, subElementType: null },
+        arkElement: { bytesData, linkInfo: null, subElementType: null },
       };
+    }
 
     case "dice":
       return {
@@ -638,31 +644,12 @@ async function convertSegment(seg, uidResolver) {
       };
 
     case "music": {
-      const d = seg.data || {};
-      if (d.type === "custom") {
-        const ark = {
-          app: "com.tencent.structmsg",
-          desc: "音乐",
-          view: "music",
-          ver: "0.0.0.1",
-          prompt: d.title || "音乐分享",
-          meta: {
-            music: {
-              action: "", android_pkg_name: "", app_type: 1, appid: 100497308,
-              desc: d.content || "", jumpUrl: d.url || "", musicUrl: d.audio || "",
-              preview: d.image || "", sourceMsgId: "0", source_icon: "",
-              source_url: "", tag: "音乐分享", title: d.title || "",
-            },
-          },
-        };
-        return {
-          elementType: 10,
-          elementId: "",
-          arkElement: { bytesData: JSON.stringify(ark), linkInfo: null, subElementType: null },
-        };
-      }
-      // QQ/163 music by ID not yet supported
-      return null;
+      const arkJson = await signMusicCard(seg.data || {}, options?.musicSign);
+      return {
+        elementType: 10,
+        elementId: "",
+        arkElement: { bytesData: arkJson, linkInfo: null, subElementType: null },
+      };
     }
 
     case "poke":
@@ -750,6 +737,7 @@ function segmentsToRawMessage(segments) {
         case "file": return `[文件]`;
         case "reply": return "";
         case "json": return "[JSON]";
+        case "music": return "[音乐]";
         case "forward": return "[转发消息]";
         case "dice": return "[骰子]";
         case "rps": return "[猜拳]";

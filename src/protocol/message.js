@@ -573,12 +573,21 @@ function encodeNtElementsToPb(elements, { resolveUid = () => "" } = {}) {
         })
       );
     } else if (el.arkElement?.bytesData) {
-      const compressed = Buffer.concat([Buffer.from([0x01]), zlib.deflateSync(Buffer.from(el.arkElement.bytesData, "utf8"))]);
-      pbElems.push(
-        encodePb((w) => {
-          w.message(51, (a) => a.bytes(1, compressed));
-        })
-      );
+      const rawArk =
+        typeof el.arkElement.bytesData === "string"
+          ? el.arkElement.bytesData
+          : JSON.stringify(el.arkElement.bytesData);
+      if (rawArk) {
+        const compressed = Buffer.concat([
+          Buffer.from([0x01]),
+          zlib.deflateSync(Buffer.from(rawArk, "utf8")),
+        ]);
+        pbElems.push(
+          encodePb((w) => {
+            w.message(51, (a) => a.bytes(1, compressed));
+          })
+        );
+      }
     }
   }
   return pbElems;

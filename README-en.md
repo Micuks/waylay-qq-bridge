@@ -234,6 +234,8 @@ environment:
 | `ONEBOT_WS_HOST` | `0.0.0.0` | OneBot v11 listen address |
 | `ONEBOT_WS_REVERSE_URLS` | `[]` | JSON array of reverse WS URLs |
 | `ONEBOT_TOKEN` | — | Access token for OneBot v11 auth |
+| `MUSIC_SIGN_URL` | — | Music card signing server URL (required for OneBot `music` segments; QQ rejects unsigned music Ark cards) |
+| `MUSIC_SIGN_TOKEN` | — | Optional Bearer token for the music card signing server |
 | `MILKY_HTTP_PORT` | `0` | Milky HTTP, WebSocket and SSE port. Zero disables the adapter. |
 | `MILKY_HOST` | `0.0.0.0` | Milky listen address |
 | `MILKY_TOKEN` | — | Access token for Milky authentication |
@@ -418,7 +420,7 @@ Waylay:
 | `shake` | ✅ | — | Shake/poke |
 | `mface` | ✅ | — | Market face (sticker) |
 | `markdown` | ✅ | — | Markdown |
-| `music` | — | ✅ | Music share (custom) |
+| `music` | — | ✅ | Music share (`qq` / `163` / `kugou` / `migu` / `kuwo` / `custom` via `MUSIC_SIGN_URL`; QQ rejects unsigned music Ark cards) |
 
 ## Milky Protocol
 

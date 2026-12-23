@@ -234,6 +234,8 @@ environment:
 | `ONEBOT_WS_HOST` | `0.0.0.0` | OneBot v11 监听地址 |
 | `ONEBOT_WS_REVERSE_URLS` | `[]` | 反向 WS URL 列表（JSON 数组） |
 | `ONEBOT_TOKEN` | — | OneBot v11 鉴权 Token |
+| `MUSIC_SIGN_URL` | — | 音乐卡片签名服务地址（OneBot `music` 消息段必需；QQ 会拒收未签名的音乐 Ark 卡片） |
+| `MUSIC_SIGN_TOKEN` | — | 音乐卡片签名服务可选 Bearer Token |
 | `MILKY_HTTP_PORT` | `0` | Milky 协议 HTTP/WS/SSE 端口（0 = 禁用） |
 | `MILKY_HOST` | `0.0.0.0` | Milky 监听地址 |
 | `MILKY_TOKEN` | — | Milky 鉴权 Token |
@@ -418,7 +420,7 @@ Waylay:
 | `shake` | ✅ | — | 戳一戳 |
 | `mface` | ✅ | — | 商城表情 |
 | `markdown` | ✅ | — | Markdown |
-| `music` | — | ✅ | 音乐分享（自定义） |
+| `music` | — | ✅ | 音乐分享（支持 `qq` / `163` / `kugou` / `migu` / `kuwo` / `custom`，需配置 `MUSIC_SIGN_URL`；QQ 会拒收未签名的音乐 Ark 卡片） |
 
 ## Milky 协议支持
 
