@@ -2,6 +2,22 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.2] - 2026-12-23
+
+### 新增
+
+- 支持配置 `MUSIC_SIGN_URL` / `MUSIC_SIGN_TOKEN`（及 `--music-sign-url=` / `--music-sign-token=`）对接外部音乐卡片签名服务，补齐 OneBot v11 `music` 消息段的 `qq` / `163`（兼容 `netease`）/ `kugou` / `migu` / `kuwo` / `custom` 签名发送，解决未签名音乐 Ark 卡片被 QQ 拒收显示「发送者版本过低，无法展示内容」的问题（#12）；同步加固 `json` 消息段与协议模式 `arkElement` 编码。
+- 纯协议模式（`WAYLAY_MODE=protocol`）新增零依赖持久化 `msgId ↔ seq` 映射存储（`msg-store.json`，支持 `PROTOCOL_MSG_STORE_MAX` / `PROTOCOL_MSG_STORE_RETAIN_DAYS`），以及消息表情表态（`set_msg_emoji_like`）、群精华消息（`set_essence_msg` / `delete_essence_msg`）和群文件系统信息/下载链接（`get_group_file_system_info` / `get_group_file_url`）的 Oidb 协议支持。
+
+### 修复
+
+- 修复 OneBot v11 反向 WebSocket 握手缺少标准请求头（`X-Self-ID`、`X-Client-Role: Universal`）以及在 QQ 登录拿到 UIN 前提前发起连接导致对接 AstrBot 等框架持续断连的问题；补齐登录成功后延迟建连、重复连接防护与切换账号后重连逻辑（#13，感谢 @Dr-Master）。
+- 为 OneBot 与 Milky 的消息 ID 映射表增加 LRU 淘汰上限（默认 10000 条）并修复纯协议模式 `_mediaNodes` 缓存清理边界，避免长期挂机时内存缓慢增长。
+
+### 文档
+
+- 更新中英文 README，推荐优先使用 `WAYLAY_MODE=protocol` 纯协议模式并补充 `MUSIC_SIGN_URL` 等新增环境变量说明。
+
 ## [0.6.1] - 2026-12-08
 
 ### 修复
