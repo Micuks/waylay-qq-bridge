@@ -1,0 +1,225 @@
+"use strict";
+
+const { handlers: v11 } = require("../onebot/actions");
+const {
+  SegmentError,
+  v12MessageToV11,
+} = require("./message");
+const { v12VersionInfo, selfOf } = require("./events");
+const { RTC, ApiError } = require("./errors");
+
+/**
+ * OneBot v12 动作表（基础收发）。
+ *
+ * 每个 handler 收到 (params, ctx)，返回 v12 的 `data`。失败抛 ApiError / SegmentError，
+ * 由 handleAction 统一转成 { status, retcode, data, message, echo }。
+ *
+ * ctx = {
+ *   adapter, bridge, eventTranslator, selfId,
+ *   isOnline(),
+ *   callV11(actionName, params) -> v11 handler 结果
+ * }
+ */
+
+const str = (v) => (v == null ? "" : String(v));
+
+function requireId(params, key, label) {
+  const raw = params?.[key];
+  if (raw === undefined || raw === null || str(raw).trim() === "") {
+    throw new ApiError(RTC.BAD_PARAM, `缺少参数 ${key}${label ? `（${label}）` : ""}`);
+  }
+  return str(raw).trim();
+}
+
+function requireMessage(params) {
+  if (params?.message === undefined || params?.message === null) {
+    throw new ApiError(RTC.BAD_PARAM, "缺少参数 message");
+  }
+  try {
+    return v12MessageToV11(params.message);
+  } catch (e) {
+    if (e instanceof SegmentError) throw new ApiError(e.code, e.message);
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------- helpers
+
+function userInfoFromV11(u) {
+  return {
+    user_id: str(u?.user_id || ""),
+    user_name: str(u?.nickname || u?.nick || ""),
+    user_displayname: "",
+    user_remark: str(u?.remark || ""),
+  };
+}
+
+function groupInfoFromV11(g) {
+  return {
+    group_id: str(g?.group_id || ""),
+    group_name: str(g?.group_name || ""),
+  };
+}
+
+function memberInfoFromV11(m) {
+  return {
+    user_id: str(m?.user_id || ""),
+    user_name: str(m?.nickname || ""),
+    user_displayname: str(m?.card || ""),
+  };
+}
+
+// ---------------------------------------------------------------- meta
+
+const actions = {};
+
+actions.get_version = async () => v12VersionInfo();
+
+actions.get_status = async (params, ctx) => {
+  const online = ctx.isOnline();
+  return {
+    good: online,
+    bots: [{ self: selfOf(ctx.selfId), online }],
+  };
+};
+
+// ---------------------------------------------------------------- user
+
+actions.get_self_info = async (params, ctx) => {
+  const info = await ctx.callV11("get_login_info", {});
+  return {
+    user_id: str(info?.user_id || ctx.selfId),
+    user_name: str(info?.nickname || ""),
+    user_displayname: "",
+  };
+};
+
+actions.get_user_info = async (params, ctx) => {
+  const userId = requireId(params, "user_id");
+  const info = await ctx.callV11("get_stranger_info", { user_id: userId });
+  return userInfoFromV11({ ...info, user_id: info?.user_id || userId });
+};
+
+actions.get_friend_list = async (params, ctx) => {
+  const list = await ctx.callV11("get_friend_list", {});
+  return (Array.isArray(list) ? list : []).map(userInfoFromV11);
+};
+
+// ---------------------------------------------------------------- group
+
+actions.get_group_info = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const info = await ctx.callV11("get_group_info", { group_id: groupId });
+  return groupInfoFromV11({ ...info, group_id: info?.group_id || groupId });
+};
+
+actions.get_group_list = async (params, ctx) => {
+  const list = await ctx.callV11("get_group_list", {});
+  return (Array.isArray(list) ? list : []).map(groupInfoFromV11);
+};
+
+actions.get_group_member_info = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  const info = await ctx.callV11("get_group_member_info", {
+    group_id: groupId,
+    user_id: userId,
+    no_cache: Boolean(params?.no_cache),
+  });
+  return memberInfoFromV11({ ...info, user_id: info?.user_id || userId });
+};
+
+actions.get_group_member_list = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const list = await ctx.callV11("get_group_member_list", { group_id: groupId });
+  return (Array.isArray(list) ? list : []).map(memberInfoFromV11);
+};
+
+actions.set_group_name = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const groupName = params?.group_name;
+  if (typeof groupName !== "string" || !groupName.trim()) {
+    throw new ApiError(RTC.BAD_PARAM, "缺少参数 group_name");
+  }
+  await ctx.callV11("set_group_name", { group_id: groupId, group_name: groupName });
+  return null;
+};
+
+actions.leave_group = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  await ctx.callV11("set_group_leave", {
+    group_id: groupId,
+    is_dismiss: Boolean(params?.is_dismiss),
+  });
+  return null;
+};
+
+// ---------------------------------------------------------------- message
+
+actions.send_message = async (params, ctx) => {
+  const detailType = str(params?.detail_type || "").trim();
+  if (!detailType) throw new ApiError(RTC.BAD_PARAM, "缺少参数 detail_type");
+
+  const segments = requireMessage(params);
+  if (!segments.length) throw new ApiError(RTC.BAD_PARAM, "message 不能为空");
+
+  let result;
+  if (detailType === "group") {
+    const groupId = requireId(params, "group_id");
+    result = await ctx.callV11("send_group_msg", { group_id: groupId, message: segments });
+  } else if (detailType === "private") {
+    const userId = requireId(params, "user_id");
+    result = await ctx.callV11("send_private_msg", { user_id: userId, message: segments });
+  } else {
+    throw new ApiError(RTC.UNSUPPORTED_PARAM, `不支持的 detail_type: ${detailType}`);
+  }
+
+  return {
+    message_id: str(result?.message_id ?? ""),
+    time: Date.now() / 1000,
+  };
+};
+
+actions.delete_message = async (params, ctx) => {
+  const messageId = requireId(params, "message_id");
+  await ctx.callV11("delete_msg", { message_id: messageId });
+  return null;
+};
+
+// ---------------------------------------------------------------- dispatch
+
+/** 执行动作请求体 { action, params, echo }。 */
+async function handleAction(request, ctx) {
+  const echo = typeof request?.echo === "string" ? request.echo : undefined;
+  const name = str(request?.action || "").trim();
+
+  const reply = (status, retcode, data, message) => ({
+    status,
+    retcode,
+    data: data ?? null,
+    message: message || "",
+    ...(echo !== undefined ? { echo } : {}),
+  });
+
+  if (!name) return reply("failed", RTC.BAD_REQUEST, null, "缺少 action 字段");
+
+  const handler = Object.hasOwn(actions, name) ? actions[name] : null;
+  if (!handler) {
+    return reply("failed", RTC.UNSUPPORTED_ACTION, null, `不支持的动作: ${name}`);
+  }
+
+  const params = request?.params && typeof request.params === "object" ? request.params : {};
+  try {
+    const data = await handler(params, ctx);
+    return reply("ok", RTC.OK, data, "");
+  } catch (e) {
+    const code = e?.retcode || e?.code;
+    if (typeof code === "number") {
+      return reply("failed", code, null, e.message);
+    }
+    console.error(`[onebot12] action ${name} failed:`, e?.message);
+    return reply("failed", RTC.INTERNAL, null, e?.message || "内部错误");
+  }
+}
+
+module.exports = { actions, handleAction, ApiError, RTC };

@@ -35,6 +35,7 @@ class ProtocolBridge {
     this.qrcodePath = config.qrcodePath || "/tmp/qrcode.png";
     this.server = null;
     this.onebotAdapter = null;
+    this.onebot12Adapter = null;
     this.milkyAdapter = null;
     this._bootstrapPromise = null;
     this.groupSendThrottle = new SendThrottle({
@@ -92,7 +93,7 @@ class ProtocolBridge {
   }
 
   _dispatchKernelEvent(listenerName, eventName, data) {
-    for (const adapter of [this.server, this.onebotAdapter, this.milkyAdapter]) {
+    for (const adapter of [this.server, this.onebotAdapter, this.onebot12Adapter, this.milkyAdapter]) {
       try {
         adapter?.pushEvent?.(listenerName, eventName, data);
       } catch (err) {
@@ -256,6 +257,7 @@ class ProtocolBridge {
       const notifyAdapters = () => {
         if (!this.isOnline()) return;
         this.onebotAdapter?.notifyLogin?.();
+        this.onebot12Adapter?.notifyLogin?.();
         this.milkyAdapter?.notifyLogin?.();
       };
       if (this.config.protocolAutoBootstrap !== false) {
@@ -325,6 +327,7 @@ class ProtocolBridge {
       this._liveness.lastCheckAt = Date.now();
       this._liveness.lastError = this.offlineReason;
       this.onebotAdapter?.resetSession?.();
+      this.onebot12Adapter?.resetSession?.();
       this.milkyAdapter?.resetSession?.();
       if (kicked) {
         const eventData = { tipsTitle: "Kicked", tipsDesc: this.offlineReason };
@@ -351,6 +354,10 @@ class ProtocolBridge {
 
   setOneBotAdapter(adapter) {
     this.onebotAdapter = adapter;
+  }
+
+  setOneBot12Adapter(adapter) {
+    this.onebot12Adapter = adapter;
   }
 
   setMilkyAdapter(adapter) {

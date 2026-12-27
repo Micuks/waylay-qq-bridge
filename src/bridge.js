@@ -150,6 +150,7 @@ class Bridge {
     this.qrcodePath = config.qrcodePath || "/tmp/qrcode.png";
     this.server = null; // set externally after construction
     this.onebotAdapter = null; // set externally after construction
+    this.onebot12Adapter = null; // set externally after construction
     this.milkyAdapter = null; // set externally after construction
 
     this.appDir = config.qqResourceAppDir || "/opt/QQ/resources/app";
@@ -184,6 +185,11 @@ class Bridge {
   /** Set the OneBotAdapter instance for pushing events */
   setOneBotAdapter(adapter) {
     this.onebotAdapter = adapter;
+  }
+
+  /** Set the OneBot12Adapter instance for pushing events */
+  setOneBot12Adapter(adapter) {
+    this.onebot12Adapter = adapter;
   }
 
   /** Set the MilkyAdapter instance for pushing events */
@@ -235,7 +241,7 @@ class Bridge {
     }
 
     const terminalEvent = event.eventName === "onKickedOffLine" || event.eventName === "onMSFSsoError";
-    for (const adapter of [this.server, this.onebotAdapter, this.milkyAdapter]) {
+    for (const adapter of [this.server, this.onebotAdapter, this.onebot12Adapter, this.milkyAdapter]) {
       // A current kick can announce its own invalidation. A callback cannot
       // deliver traffic under an account that replaced it mid-dispatch.
       if (epoch !== this._sessionEpoch && !(terminalEvent && epoch === this._hardInvalidatedEpoch &&
@@ -1439,6 +1445,7 @@ class Bridge {
     this._attachedSession = null;
     this._sessionAnnounced = false;
     this.onebotAdapter?.resetSession?.();
+    this.onebot12Adapter?.resetSession?.();
     this.milkyAdapter?.resetSession?.();
     listeners?.close();
   }
@@ -1515,7 +1522,7 @@ class Bridge {
       type: "on_session",
       data: { sub_type: "onSessionInitComplete", data: {} },
     }));
-    for (const adapter of [this.onebotAdapter, this.milkyAdapter]) {
+    for (const adapter of [this.onebotAdapter, this.onebot12Adapter, this.milkyAdapter]) {
       if (epoch !== this._sessionEpoch || !this.isOnline()) return;
       runNativeTransition("Adapter login notification", () => adapter?.notifyLogin());
     }

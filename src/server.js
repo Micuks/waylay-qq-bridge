@@ -283,6 +283,7 @@ class BridgeServer {
     const bridge = this.bridge || {};
     const cfg = bridge.config || {};
     const onebot = bridge.onebotAdapter || null;
+    const onebot12 = bridge.onebot12Adapter || null;
     const milky = bridge.milkyAdapter || null;
     const selfInfo = bridge.selfInfo || {};
 
@@ -291,6 +292,14 @@ class BridgeServer {
     if (onebot && onebot.reverseClients) {
       for (const ws of onebot.reverseClients.values()) {
         if (ws && ws.readyState === 1 /* OPEN */) onebotReverseConnected++;
+      }
+    }
+
+    const onebot12ForwardClients = onebot12?.forwardClients?.size ?? 0;
+    let onebot12ReverseConnected = 0;
+    if (onebot12 && onebot12.reverseClients) {
+      for (const ws of onebot12.reverseClients.values()) {
+        if (ws && ws.readyState === 1 /* OPEN */) onebot12ReverseConnected++;
       }
     }
 
@@ -328,6 +337,14 @@ class BridgeServer {
         forward_clients: onebotForwardClients,
         reverse_clients: onebotReverseConnected,
         clients: onebotForwardClients + onebotReverseConnected,
+      },
+      onebot12: {
+        enabled: Boolean(onebot12),
+        ws_port: cfg.onebot12WsPort || 0,
+        reverse_urls: Array.isArray(cfg.onebot12WsReverseUrls) ? cfg.onebot12WsReverseUrls.length : 0,
+        forward_clients: onebot12ForwardClients,
+        reverse_clients: onebot12ReverseConnected,
+        clients: onebot12ForwardClients + onebot12ReverseConnected,
       },
       milky: {
         enabled: Boolean(milky && cfg.milkyPort),

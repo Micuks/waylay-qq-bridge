@@ -4,10 +4,26 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 新增 OneBot v12（OneBot 12 标准候选）适配器 `src/onebot12/`：复用 v11 内核与事件翻译器，在协议层完成 v12 ↔ v11 的消息段、事件、动作转换。支持正向 WS（同端口附带 `/file/` 媒体代理）、反向 WS、`access_token` 鉴权，以及 `meta.connect` / `meta.heartbeat` / `meta.status_update` 元事件。
+- 标准动作 `send_message` / `delete_message` / `get_self_info` / `get_user_info` / `get_friend_list` / `get_group_*` / `set_group_name` / `leave_group` / `get_version` / `get_status`。新增环境变量 `ONEBOT12_WS_PORT` / `ONEBOT12_WS_HOST` / `ONEBOT12_WS_REVERSE_URLS` / `ONEBOT12_TOKEN` / `ONEBOT12_HEARTBEAT_INTERVAL_MS`，`/api/status` 同步暴露 v12 适配器连接数。频道、HTTP 轮询与 `qq.` 扩展动作留作后续独立改动。
+
 ### 变更
 
 - CI 覆盖 Node 18 / 20 / 22 三个版本，安装依赖（`npm ci --omit=dev`）后再跑测试，并增加 `node --check` 语法检查、并发取消与超时限制；`release.yml` 同样补上依赖安装、超时与 release 并发保护。
 - CI 新增 Docker 构建校验任务：在 PR 上分别构建 `Dockerfile` 与 `Dockerfile.protocol`（amd64、不推送、复用 GHA 缓存），把镜像构建问题提前到合并前发现。
+
+### 修复
+
+- 多适配器并存时的相互影响：媒体代理基址不再被后启动的适配器改写；同一条消息只触发一次媒体下载；同一 peer 的发送串行化，避免并发发送互相取走 `onAddSendMsg` 导致 msgId 错配。
+- 群写操作（改群名、退群、禁言、踢人、名片、管理员）改为 `await` 内核调用：平台拒绝时返回失败而不是先回 `ok`，也不会留下未处理的 Promise rejection 把进程带崩。
+- v12 发送侧不再静默丢段：`node` / `mface` / `markdown` / `shake` 返回 `10005`；文件段优先回发可解析路径而不是 `fileUuid`；撤回不存在的消息返回 `35000`；`leave_group(is_dismiss=true)` 返回 `10004`（内核无解散群能力）。
+- 正向 WS 鉴权失败改为握手阶段返回 HTTP 401；反向 WS 补上 `Sec-WebSocket-Protocol: 12.waylay`；`--onebot12-token=` 不再截断 token 中的 `=`。
+
+### 文档
+
+- 新增 `docs/onebot12.md`（动作 / 事件 / 消息段完整映射表），README 与 `.env.example`、`docker-compose.yml` 补充 v12 配置说明。
 
 ## [0.6.2] - 2026-12-23
 

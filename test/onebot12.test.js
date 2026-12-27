@@ -1,0 +1,410 @@
+"use strict";
+
+const { describe, it, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+
+const {
+  v11MessageToV12,
+  v12MessageToV11,
+  altMessage,
+  SegmentError,
+  normalizeV12Message,
+} = require("../src/onebot12/message");
+const { v11EventToV12, statusUpdateEvent } = require("../src/onebot12/events");
+const { handleAction } = require("../src/onebot12/actions");
+const { OneBot12Adapter, claimProxyBase } = require("../src/onebot12/adapter");
+const { EventTranslator } = require("../src/onebot/events");
+const { sendMessage } = require("../src/onebot/actions");
+const { setFileProxyBase, getFileProxyBase } = require("../src/onebot/message");
+
+// ---------------------------------------------------------------- fixtures
+
+function createMockBridge({ online = true, uin = "10001", onebotAdapter = null } = {}) {
+  return {
+    eventUin: uin,
+    selfInfo: { uin, uid: "", nickName: "Waylay" },
+    session: null,
+    onebotAdapter,
+    isOnline: () => online,
+    paceGroupSend: (groupId, fn) => fn(),
+  };
+}
+
+function createAdapter(overrides = {}) {
+  return new OneBot12Adapter(
+    {
+      wsPort: 0,
+      wsReverseUrls: [],
+      token: "",
+      heartbeatIntervalMs: 30000,
+      ...overrides,
+    },
+    createMockBridge(overrides.bridge || {})
+  );
+}
+
+function fakeSocket() {
+  return {
+    readyState: 1,
+    sent: [],
+    send(payload) { this.sent.push(JSON.parse(payload)); },
+    close() {},
+  };
+}
+
+function createCtx(overrides = {}) {
+  const calls = [];
+  return {
+    calls,
+    adapter: {},
+    bridge: createMockBridge(),
+    eventTranslator: {},
+    selfId: "10001",
+    isOnline: () => true,
+    callV11: async (name, params) => {
+      calls.push({ name, params });
+      if (overrides.callV11) return overrides.callV11(name, params);
+      return {};
+    },
+  };
+}
+
+afterEach(() => setFileProxyBase(""));
+
+// ---------------------------------------------------------------- message
+
+describe("onebot12 message segments", () => {
+  it("maps v11 segments to standard v12 segments", () => {
+    const out = v11MessageToV12([
+      { type: "text", data: { text: "hi" } },
+      { type: "at", data: { qq: "all" } },
+      { type: "at", data: { qq: "123", name: "Alice" } },
+      { type: "image", data: { file: "a.jpg", url: "http://127.0.0.1:3001/file/a.jpg" } },
+      { type: "face", data: { id: "14" } },
+      { type: "json", data: { data: "{\"app\":\"x\"}" } },
+    ]);
+
+    assert.deepEqual(out[0], { type: "text", data: { text: "hi" } });
+    assert.deepEqual(out[1], { type: "mention_all", data: {} });
+    assert.deepEqual(out[2], { type: "mention", data: { user_id: "123", "qq.name": "Alice" } });
+    assert.equal(out[3].data.file_id, "http://127.0.0.1:3001/file/a.jpg");
+    assert.equal(out[3].data["qq.file"], "a.jpg");
+    assert.equal(out[4].type, "qq.face");
+    assert.equal(out[5].type, "qq.light_app");
+    assert.equal(altMessage(out), "hi@全体成员@123[图片][表情][卡片消息]");
+  });
+
+  it("maps v12 segments back to v11 segments", () => {
+    const out = v12MessageToV11([
+      { type: "text", data: { text: "hi" } },
+      { type: "mention", data: { user_id: 123 } },
+      { type: "mention_all", data: {} },
+      { type: "image", data: { file_id: "http://127.0.0.1:3001/file/a.jpg" } },
+      { type: "voice", data: { file_id: "http://x/a.amr" } },
+      { type: "qq.face", data: { id: "14" } },
+      { type: "reply", data: { message_id: 7 } },
+    ]);
+
+    assert.deepEqual(out[0], { type: "text", data: { text: "hi" } });
+    assert.deepEqual(out[1], { type: "at", data: { qq: "123" } });
+    assert.deepEqual(out[2], { type: "at", data: { qq: "all" } });
+    assert.deepEqual(out[3], { type: "image", data: { file: "http://127.0.0.1:3001/file/a.jpg" } });
+    assert.deepEqual(out[4], { type: "record", data: { file: "http://x/a.amr" } });
+    assert.deepEqual(out[5], { type: "face", data: { id: "14" } });
+    assert.deepEqual(out[6], { type: "reply", data: { id: "7" } });
+  });
+
+  it("accepts string, single segment and flat segments as message", () => {
+    assert.deepEqual(normalizeV12Message("hello"), [{ type: "text", data: { text: "hello" } }]);
+    assert.equal(normalizeV12Message({ type: "text", data: { text: "x" } }).length, 1);
+    assert.deepEqual(v12MessageToV11({ type: "text", text: "flat" }), [
+      { type: "text", data: { text: "flat" } },
+    ]);
+  });
+
+  it("rejects unsupported or malformed segments with OneBot 12 retcodes", () => {
+    const codeOf = (message) => {
+      try {
+        v12MessageToV11(message);
+      } catch (e) {
+        assert.ok(e instanceof SegmentError);
+        return e.code;
+      }
+      return 0;
+    };
+    assert.equal(codeOf([{ type: "location", data: {} }]), 10005);
+    assert.equal(codeOf([{ type: "mention", data: {} }]), 10006);
+    assert.equal(codeOf([{ type: "node", data: {} }]), 10007);
+  });
+});
+
+// ---------------------------------------------------------------- events
+
+describe("onebot12 events", () => {
+  it("shapes group and private message events", () => {
+    const [group, priv] = [
+      ...v11EventToV12({
+        time: 1700000000,
+        post_type: "message",
+        message_type: "group",
+        sub_type: "normal",
+        message_id: 42,
+        group_id: 555,
+        user_id: 777,
+        message: [{ type: "text", data: { text: "hello" } }],
+        sender: { user_id: 777, nickname: "nick", card: "card", role: "admin" },
+      }, "10001"),
+      ...v11EventToV12({
+        time: 1700000000,
+        post_type: "message",
+        message_type: "private",
+        sub_type: "friend",
+        message_id: 7,
+        user_id: 888,
+        message: [{ type: "text", data: { text: "hi" } }],
+        sender: { user_id: 888, nickname: "bob" },
+      }, "10001"),
+    ];
+
+    assert.equal(group.detail_type, "group");
+    assert.equal(group.group_id, "555");
+    assert.equal(group.message_id, "42");
+    assert.equal(group.alt_message, "hello");
+    assert.deepEqual(group.self, { platform: "qq", user_id: "10001" });
+    assert.equal(group["qq.sender"].user_displayname, "card");
+
+    assert.equal(priv.detail_type, "private");
+    assert.equal(priv.group_id, undefined);
+    assert.equal(priv["qq.chat_type"], "friend");
+  });
+
+  it("maps recall and ban notices", () => {
+    const [recall] = v11EventToV12({
+      time: 1700000000,
+      post_type: "notice",
+      notice_type: "group_recall",
+      group_id: 555,
+      user_id: 777,
+      operator_id: 777,
+      message_id: 42,
+    }, "10001");
+    assert.equal(recall.detail_type, "group_message_delete");
+    assert.equal(recall.message_id, "42");
+
+    const [ban] = v11EventToV12({
+      time: 1700000000,
+      post_type: "notice",
+      notice_type: "group_ban",
+      sub_type: "ban",
+      group_id: 555,
+      user_id: 777,
+      operator_id: 999,
+      duration: 600,
+    }, "10001");
+    assert.equal(ban.detail_type, "group_ban");
+    assert.equal(ban.sub_type, "ban");
+    assert.equal(ban.duration, 600);
+    assert.equal(ban.operator_id, "999");
+  });
+
+  it("maps friend requests and meta events", () => {
+    const [request] = v11EventToV12({
+      time: 1700000000,
+      post_type: "request",
+      request_type: "friend",
+      user_id: 888,
+      comment: "加个好友",
+      flag: "abc",
+    }, "10001");
+    assert.equal(request.detail_type, "friend");
+    assert.equal(request.user_id, "888");
+    assert.equal(request["qq.flag"], "abc");
+
+    const [connect] = v11EventToV12({
+      time: 1700000000,
+      post_type: "meta_event",
+      meta_event_type: "lifecycle",
+      sub_type: "connect",
+    }, "10001");
+    assert.equal(connect.detail_type, "connect");
+    assert.equal(connect.self, undefined);
+    assert.equal(connect.version.onebot_version, "12");
+
+    const status = statusUpdateEvent("10001", true);
+    assert.equal(status.detail_type, "status_update");
+    assert.deepEqual(status.status.bots[0].self, { platform: "qq", user_id: "10001" });
+  });
+});
+
+// ---------------------------------------------------------------- actions
+
+describe("onebot12 actions", () => {
+  it("answers get_version and get_status", async () => {
+    const version = await handleAction({ action: "get_version", params: {}, echo: "e1" }, createCtx());
+    assert.equal(version.status, "ok");
+    assert.equal(version.data.onebot_version, "12");
+    assert.equal(version.echo, "e1");
+
+    const status = await handleAction({ action: "get_status", params: {} }, createCtx());
+    assert.equal(status.data.good, true);
+    assert.equal(status.data.bots[0].self.user_id, "10001");
+  });
+
+  it("rejects unknown actions and missing params", async () => {
+    assert.equal((await handleAction({ action: "nope" }, createCtx())).retcode, 10002);
+    assert.equal((await handleAction({ action: "get_user_info", params: {} }, createCtx())).retcode, 10003);
+  });
+
+  it("translates send_message into the v11 handler call", async () => {
+    const ctx = createCtx({ callV11: async () => ({ message_id: 123 }) });
+    const res = await handleAction({
+      action: "send_message",
+      params: {
+        detail_type: "group",
+        group_id: 555,
+        message: [
+          { type: "text", data: { text: "hi" } },
+          { type: "mention", data: { user_id: "777" } },
+        ],
+      },
+    }, ctx);
+
+    assert.equal(res.status, "ok");
+    assert.equal(res.data.message_id, "123");
+    assert.equal(ctx.calls[0].name, "send_group_msg");
+    assert.deepEqual(ctx.calls[0].params, {
+      group_id: "555",
+      message: [
+        { type: "text", data: { text: "hi" } },
+        { type: "at", data: { qq: "777" } },
+      ],
+    });
+  });
+
+  it("rejects unsupported segments and detail_type inside send_message", async () => {
+    const badSegment = await handleAction({
+      action: "send_message",
+      params: { detail_type: "private", user_id: 888, message: [{ type: "location", data: {} }] },
+    }, createCtx());
+    assert.equal(badSegment.retcode, 10005);
+
+    const badDetail = await handleAction({
+      action: "send_message",
+      params: { detail_type: "channel", guild_id: "1", channel_id: "2", message: "hi" },
+    }, createCtx());
+    assert.equal(badDetail.retcode, 10004);
+  });
+
+  it("maps friend and group member lists into v12 shapes", async () => {
+    const friends = await handleAction({ action: "get_friend_list", params: {} }, createCtx({
+      callV11: async () => ([{ user_id: 888, nickname: "bob", remark: "B" }]),
+    }));
+    assert.deepEqual(friends.data, [
+      { user_id: "888", user_name: "bob", user_displayname: "", user_remark: "B" },
+    ]);
+
+    const members = await handleAction({ action: "get_group_member_list", params: { group_id: "555" } }, createCtx({
+      callV11: async () => ([{ user_id: 777, nickname: "nick", card: "card" }]),
+    }));
+    assert.deepEqual(members.data, [
+      { user_id: "777", user_name: "nick", user_displayname: "card" },
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------- adapter
+
+describe("onebot12 adapter", () => {
+  it("broadcasts translated events to connected clients", () => {
+    const adapter = createAdapter();
+    const socket = fakeSocket();
+    adapter.forwardClients.add(socket);
+
+    adapter.pushEvent("nodeIKernelMsgListener", "onRecvMsg", {
+      msgId: "1234567890123",
+      chatType: 2,
+      peerUin: "555",
+      senderUin: "777",
+      msgTime: "1700000000",
+      msgType: 1,
+      sendNickName: "nick",
+      senderMemberName: "card",
+      elements: [{ textElement: { content: "hello", atType: 0 } }],
+    });
+
+    assert.equal(socket.sent.length, 1);
+    assert.equal(socket.sent[0].type, "message");
+    assert.equal(socket.sent[0].detail_type, "group");
+  });
+
+  it("enforces the access token and reports identity", () => {
+    const adapter = createAdapter({ token: "secret", bridge: { online: false, uin: "20002" } });
+    assert.equal(adapter._authorized({ headers: { authorization: "Bearer secret" } }, new URL("http://x/")), true);
+    assert.equal(adapter._authorized({ headers: { authorization: "Bearer nope" } }, new URL("http://x/")), false);
+    assert.equal(adapter._authorized({ headers: {} }, new URL("http://x/?access_token=secret")), true);
+    assert.equal(adapter._authorized({ headers: {} }, new URL("http://x/")), false);
+    assert.equal(adapter.selfId, "20002");
+    assert.equal(adapter.isOnline(), false);
+  });
+
+  it("does not claim the media proxy or re-download media when v11 is enabled", () => {
+    const v11Bridge = createMockBridge({ onebotAdapter: {} });
+    assert.equal(claimProxyBase({ wsPort: 3002 }, v11Bridge), false);
+    assert.equal(getFileProxyBase(), "");
+
+    const soloBridge = createMockBridge();
+    assert.equal(claimProxyBase({ wsPort: 3002 }, soloBridge), true);
+    assert.equal(getFileProxyBase(), "http://127.0.0.1:3002");
+
+    const dual = new OneBot12Adapter({ wsPort: 0, wsReverseUrls: [] }, v11Bridge);
+    assert.equal(dual.eventTranslator._triggerDownloads, false);
+    const solo = new OneBot12Adapter({ wsPort: 0, wsReverseUrls: [] }, createMockBridge());
+    assert.equal(solo.eventTranslator._triggerDownloads, true);
+  });
+
+  it("serializes sends to the same peer so concurrent adapters keep their own msgId", async () => {
+    let sendCount = 0;
+    const bridge = {
+      eventUin: "10001",
+      selfInfo: { uin: "10001", nickName: "Waylay" },
+      isOnline: () => true,
+      session: {
+        getMsgService: () => ({
+          sendMsg: async (type, peer) => {
+            sendCount += 1;
+            const msgId = `native-${sendCount}`;
+            setTimeout(() => {
+              const payload = {
+                msgId,
+                msgType: 1,
+                chatType: peer.chatType,
+                peerUid: peer.peerUid,
+                peerUin: peer.peerUid,
+                senderUin: "10001",
+                msgTime: "1700000000",
+                elements: [{ textElement: { content: "x", atType: 0 } }],
+              };
+              for (const translator of translators) {
+                translator.translate("nodeIKernelMsgListener", "onAddSendMsg", payload);
+              }
+            }, 5);
+            return { result: 0 };
+          },
+          getRichMediaFilePathForGuild: () => "",
+        }),
+      },
+    };
+    const translators = [new EventTranslator(bridge), new EventTranslator(bridge)];
+    const ctx = { session: bridge.session };
+    const peer = { chatType: 1, peerUid: "u_friend", guildId: "" };
+
+    const [first, second] = await Promise.all([
+      sendMessage(peer, "a", ctx, translators[0]),
+      sendMessage(peer, "b", ctx, translators[1]),
+    ]);
+
+    assert.notEqual(first.message_id, second.message_id);
+    assert.equal(first.message_id, 1);
+    assert.equal(second.message_id, 2);
+  });
+});

@@ -319,7 +319,28 @@ handlers.send_private_msg = async (params, bridge, eventTranslator) => {
   return await sendMessage(peer, params.message, bridge, eventTranslator);
 };
 
+// Sends to one peer are serialized: waitForSendMsg matches by chatType:peerUid, so two
+// concurrent sends (v11 + v12 adapters, or two calls in one adapter) could otherwise
+// consume each other's onAddSendMsg and return the wrong msgId.
+const _peerSendChains = new Map();
+
+function serializePeerSend(key, task) {
+  const previous = _peerSendChains.get(key) || Promise.resolve();
+  const run = previous.then(task, task);
+  const tail = run.then(() => {}, () => {});
+  _peerSendChains.set(key, tail);
+  tail.then(() => {
+    if (_peerSendChains.get(key) === tail) _peerSendChains.delete(key);
+  });
+  return run;
+}
+
 async function sendMessage(peer, message, bridge, eventTranslator) {
+  const key = `${peer.chatType}:${peer.peerUid}`;
+  return serializePeerSend(key, () => _sendMessage(peer, message, bridge, eventTranslator));
+}
+
+async function _sendMessage(peer, message, bridge, eventTranslator) {
   if (!bridge.session) throw new Error("Session not ready");
 
   // Build UID+name resolver for @ mentions (async pre-resolve, then sync pass to converter)
@@ -1407,4 +1428,4 @@ handlers.friend_poke = async (params, bridge, eventTranslator) => {
   return null;
 };
 
-module.exports = { handlers };
+module.exports = { handlers, sendMessage };
