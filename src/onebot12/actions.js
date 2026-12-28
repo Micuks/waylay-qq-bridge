@@ -85,12 +85,16 @@ actions.get_status = async (params, ctx) => {
 };
 
 actions.get_latest_events = async (params, ctx) => {
-  const limit = params?.limit === undefined ? 0 : Number(params.limit);
-  if (!Number.isFinite(limit) || limit < 0) {
+  const limit = params?.limit === undefined ? 0 : params.limit;
+  if (!Number.isInteger(limit) || limit < 0) {
     throw new ApiError(RTC.BAD_PARAM, "limit 必须是非负整数");
   }
-  const timeout = Number(params?.timeout) || 0;
-  return ctx.adapter.takeEvents(limit, timeout);
+  // OneBot 12 的 timeout 单位是秒
+  const timeoutSec = params?.timeout === undefined ? 0 : params.timeout;
+  if (!Number.isInteger(timeoutSec) || timeoutSec < 0) {
+    throw new ApiError(RTC.BAD_PARAM, "timeout 必须是非负整数（秒）");
+  }
+  return ctx.adapter.takeEvents(limit, timeoutSec * 1000, ctx.signal);
 };
 
 // ---------------------------------------------------------------- user

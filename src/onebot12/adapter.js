@@ -221,17 +221,6 @@ class OneBot12Adapter {
       return this._serveActionRequest(req, res, url, forcedAction);
     }
 
-    if (req.method === "GET") {
-      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-      return res.end(JSON.stringify({
-        status: "ok",
-        impl: "waylay",
-        onebot_version: "12",
-        self_id: this.selfId,
-        online: this.isOnline(),
-      }));
-    }
-
     res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Method Not Allowed");
   }
@@ -240,17 +229,25 @@ class OneBot12Adapter {
     return new Promise((resolve, reject) => {
       const chunks = [];
       let size = 0;
-      req.on("data", (chunk) => {
+      let overflow = false;
+      const onData = (chunk) => {
+        if (overflow) return;
         size += chunk.length;
         if (size > limit) {
-          reject(new Error("请求体过大"));
-          req.destroy();
+          overflow = true;
+          const err = new Error("请求体过大");
+          err.statusCode = 413;
+          // 先停下读取，让调用方能把 413 写回去；直接 destroy 会让客户端收到 ECONNRESET
+          req.pause?.();
+          req.removeListener("data", onData);
+          reject(err);
           return;
         }
         chunks.push(chunk);
-      });
-      req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-      req.on("error", reject);
+      };
+      req.on("data", onData);
+      req.on("end", () => { if (!overflow) resolve(Buffer.concat(chunks).toString("utf8")); });
+      req.on("error", (e) => { if (!overflow) reject(e); });
     });
   }
 
@@ -260,12 +257,34 @@ class OneBot12Adapter {
       return res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message: "Unauthorized" }));
     }
 
+    const contentType = String(req.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (contentType !== "application/json") {
+      // 只实现 JSON；msgpack 与其它类型按规范返回 415
+      res.writeHead(415, { "Content-Type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({
+        status: "failed", retcode: 10001, data: null,
+        message: "仅支持 Content-Type: application/json",
+      }));
+    }
+
+    // 客户端断开时取消长轮询等待者，避免事件被死连接吃掉
+    const controller = new AbortController();
+    const onClose = () => { if (!res.writableEnded) controller.abort(); };
+    // req 的 "close" 在请求体读完后也会触发，用 "aborted" 区分真正的客户端断开
+    req.on("aborted", onClose);
+    res.on("close", onClose);
+
     let body;
     try {
       body = await this._readBody(req);
     } catch (e) {
-      res.writeHead(413, { "Content-Type": "application/json; charset=utf-8" });
-      return res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message: e.message }));
+      const status = e.statusCode === 413 ? 413 : 400;
+      if (!res.writableEnded) {
+        res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message: e.message }));
+      }
+      if (status === 413) req.resume?.();
+      return;
     }
 
     let request;
@@ -275,11 +294,16 @@ class OneBot12Adapter {
         ? { action: forcedAction, params: parsed && typeof parsed === "object" ? parsed : {} }
         : parsed;
     } catch {
-      res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-      return res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message: "请求体不是合法 JSON" }));
+      // 请求体读完后按规范返回 200 + 非零 retcode
+      if (!res.writableEnded) {
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message: "请求体不是合法 JSON" }));
+      }
+      return;
     }
 
-    const response = await handleAction(request, this._ctx());
+    const response = await handleAction(request, { ...this._ctx(), signal: controller.signal });
+    if (res.writableEnded) return;
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify(response, mapReplacer));
   }

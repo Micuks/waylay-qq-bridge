@@ -107,8 +107,11 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 
 - `POST /`：请求体 `{ "action": "...", "params": {...}, "echo": "..." }`，响应为动作响应。
 - `POST /<action>`：请求体直接是 `params`，动作名取自路径（`POST /get_version`）。
-- 鉴权与 WS 相同：`Authorization: Bearer <token>` 或 `?access_token=<token>`，失败返回 HTTP 401；请求体非法 JSON 返回 400。
-- `get_latest_events`：从事件缓冲区按 `limit` 取事件，`timeout > 0` 时最多等待该毫秒数等首条事件；缓冲区由 `ONEBOT12_EVENT_BUFFER_SIZE` 控制（0 = 不限）。
+- `Content-Type` 必须是 `application/json`（可带 charset）；其它类型（含 `application/msgpack`）返回 415。
+- 鉴权与 WS 相同：`Authorization: Bearer <token>` 或 `?access_token=<token>`，失败返回 HTTP 401。
+- 请求体非法 JSON：读完请求体后返回 HTTP 200 + `retcode: 10001`；超过 8 MiB 返回 413。
+- 非 `POST` / `GET /file/` 的请求返回 405，不提供匿名状态入口。
+- `get_latest_events`：`limit` 为非负整数（0 = 取全部）；`timeout` 为非负整数，单位是**秒**，`timeout > 0` 时最多等待该秒数等首条事件；缓冲区由 `ONEBOT12_EVENT_BUFFER_SIZE` 控制（0 = 不限）。客户端断开时对应的等待者会被清理，事件留在缓冲区给下一次轮询。
 - WS 连接会实时推送事件，同时事件也会进入缓冲区，供 HTTP 轮询读取。
 
 ## 消息段
