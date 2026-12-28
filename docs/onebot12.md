@@ -56,7 +56,7 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 | `set_group_name` | `group_id`, `group_name` | 设置群名 |
 | `leave_group` | `group_id` | 退群；`is_dismiss=true` 返回 `10004`（内核无解散群能力，暂不支持） |
 | `send_message` | `detail_type`, `group_id`/`user_id`, `message` | `detail_type` 支持 `group`、`private` |
-| `delete_message` | `message_id` | 撤回；消息不在缓存且非原始 msgId 时返回 `35000` |
+| `delete_message` | `message_id` | 撤回；无法定位消息时返回 `35000`，平台拒绝时返回 `34000` |
 
 ## 事件
 

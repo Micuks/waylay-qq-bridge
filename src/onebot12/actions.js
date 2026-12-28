@@ -1,6 +1,7 @@
 "use strict";
 
-const { handlers: v11 } = require("../onebot/actions");
+const { runAction } = require("../adapter-session");
+const { resolveRecallTarget } = require("../onebot/actions");
 const {
   SegmentError,
   v12MessageToV11,
@@ -189,18 +190,21 @@ actions.send_message = async (params, ctx) => {
   };
 };
 
-actions.delete_message = async (params, ctx) => {
-  const messageId = requireId(params, "message_id");
-  const shortId = Number(messageId);
-  const cached = Number.isFinite(shortId) && typeof ctx.eventTranslator?.getCachedMsg === "function"
-    ? ctx.eventTranslator.getCachedMsg(shortId)
-    : null;
-  const rawId = messageId.includes("_") ? messageId : "";
-  if (!cached && !rawId) {
-    throw new ApiError(RTC.LOGIC, "消息不存在或不在缓存中，无法撤回");
+async function recallMessage(params, bridge, eventTranslator) {
+  const target = resolveRecallTarget(params, bridge, eventTranslator);
+  if (!target) throw new ApiError(RTC.LOGIC, "消息不存在或不在缓存中，无法撤回");
+  try {
+    const res = await bridge.session.getMsgService().recallMsg(target.peer, [target.msgId]);
+    if (Number(res?.result)) throw new Error(res.errMsg || "平台拒绝撤回消息");
+  } catch (e) {
+    throw new ApiError(RTC.PLATFORM, e?.message || "平台拒绝撤回消息");
   }
-  await ctx.callV11("delete_msg", { message_id: messageId });
   return null;
+}
+
+actions.delete_message = async (params, ctx) => {
+  const message_id = requireId(params, "message_id");
+  return runAction(ctx.adapter, recallMessage, { message_id });
 };
 
 // ---------------------------------------------------------------- dispatch

@@ -14,7 +14,7 @@ const { v11EventToV12, statusUpdateEvent } = require("../src/onebot12/events");
 const { handleAction } = require("../src/onebot12/actions");
 const { OneBot12Adapter, claimProxyBase } = require("../src/onebot12/adapter");
 const { EventTranslator } = require("../src/onebot/events");
-const { sendMessage } = require("../src/onebot/actions");
+const { handlers: v11, sendMessage } = require("../src/onebot/actions");
 const { setFileProxyBase, getFileProxyBase } = require("../src/onebot/message");
 
 // ---------------------------------------------------------------- fixtures
@@ -441,10 +441,26 @@ describe("onebot12 review regressions", () => {
     assert.equal(ctx.calls.length, 0);
   });
 
-  it("fails delete_message for unknown message ids", async () => {
-    const res = await handleAction({ action: "delete_message", params: { message_id: "42" } }, createCtx());
-    assert.equal(res.status, "failed");
-    assert.equal(res.retcode, 35000);
+  it("rejects unknown short and raw message IDs without recalling", async () => {
+    const ctx = createAdapter()._ctx();
+    ctx.bridge.session = { getMsgMeta: () => undefined };
+    for (const message_id of ["42", "2_44444_999"]) {
+      const res = await handleAction({ action: "delete_message", params: { message_id } }, ctx);
+      assert.equal(res.status, "failed");
+      assert.equal(res.retcode, 35000);
+    }
+  });
+
+  it("reports recall rejection in v12 and keeps v11 delete_msg compatible", async () => {
+    const ctx = createAdapter()._ctx();
+    const params = { message_id: ctx.eventTranslator.createShortId("2_44444_900") };
+    ctx.eventTranslator.cacheMsg(params.message_id, { group_id: "44444" });
+    const recallMsg = async () => { throw new Error("platform denied"); };
+    ctx.bridge.session = { getMsgService: () => ({ recallMsg }) };
+    const res = await handleAction({ action: "delete_message", params }, ctx);
+    assert.equal(res.retcode, 34000);
+    assert.match(res.message, /platform denied/);
+    assert.equal(await v11.delete_msg(params, ctx.bridge, ctx.eventTranslator), null);
   });
 
   it("refuses mixed messages containing segments the sender cannot build", async () => {

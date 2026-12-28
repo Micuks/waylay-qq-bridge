@@ -483,7 +483,7 @@ async function _sendMessage(peer, message, bridge, eventTranslator) {
   }
 }
 
-handlers.delete_msg = async (params, bridge, eventTranslator) => {
+function resolveRecallTarget(params, bridge, eventTranslator) {
   if (!bridge.session) return null;
   const rawId = params.message_id;
   const shortId = Number(rawId);
@@ -506,9 +506,14 @@ handlers.delete_msg = async (params, bridge, eventTranslator) => {
         : { chatType: meta.chatType || 1, peerUid: String(meta.peerUid || meta.peerUin || ""), guildId: "" };
     }
   }
-  if (peer && peer.peerUid) {
+  return peer?.peerUid ? { peer, msgId } : null;
+}
+
+handlers.delete_msg = async (params, bridge, eventTranslator) => {
+  const target = resolveRecallTarget(params, bridge, eventTranslator);
+  if (target) {
     try {
-      await bridge.session.getMsgService().recallMsg(peer, [msgId]);
+      await bridge.session.getMsgService().recallMsg(target.peer, [target.msgId]);
     } catch (e) {
       console.error("[onebot-actions] delete_msg error:", e.message);
     }
@@ -1415,4 +1420,4 @@ handlers.friend_poke = async (params, bridge, eventTranslator) => {
   return null;
 };
 
-module.exports = { handlers, sendMessage };
+module.exports = { handlers, sendMessage, resolveRecallTarget };
