@@ -559,3 +559,82 @@ describe("onebot12 review regressions", () => {
     assert.deepEqual(adapter._reverseHandshake("10001", false).protocols, []);
   });
 });
+
+// ---------------------------------------------------------------- qq extensions
+
+describe("onebot12 qq extension actions", () => {
+  it("maps mute and kick onto the v11 handlers", async () => {
+    const muteCtx = createCtx();
+    const mute = await handleAction({
+      action: "set_group_member_mute",
+      params: { group_id: "555", user_id: "777", duration: 60 },
+    }, muteCtx);
+    assert.equal(mute.status, "ok");
+    assert.equal(muteCtx.calls[0].name, "set_group_ban");
+    assert.deepEqual(muteCtx.calls[0].params, { group_id: "555", user_id: "777", duration: 60 });
+
+    const kickCtx = createCtx();
+    await handleAction({
+      action: "qq.kick_group_member",
+      params: { group_id: "555", user_id: "777", reject_add_request: true },
+    }, kickCtx);
+    assert.equal(kickCtx.calls[0].name, "set_group_kick");
+    assert.equal(kickCtx.calls[0].params.reject_add_request, true);
+  });
+
+  it("validates extension parameters", async () => {
+    const admin = await handleAction({
+      action: "qq.set_group_member_admin",
+      params: { group_id: "555", user_id: "777", enable: "yes" },
+    }, createCtx());
+    assert.equal(admin.retcode, 10003);
+
+    const mute = await handleAction({
+      action: "qq.set_group_member_mute",
+      params: { group_id: "555", user_id: "777", duration: -1 },
+    }, createCtx());
+    assert.equal(mute.retcode, 10003);
+
+    const unknown = await handleAction({ action: "qq.nope", params: {} }, createCtx());
+    assert.equal(unknown.retcode, 10002);
+  });
+
+  it("routes nudge to group or friend poke", async () => {
+    const groupCtx = createCtx();
+    await handleAction({ action: "qq.send_nudge", params: { group_id: "555", user_id: "777" } }, groupCtx);
+    assert.equal(groupCtx.calls[0].name, "group_poke");
+    assert.equal(groupCtx.calls[0].params.user_id, "777");
+
+    const friendCtx = createCtx();
+    await handleAction({ action: "qq.send_nudge", params: { user_id: "777" } }, friendCtx);
+    assert.equal(friendCtx.calls[0].name, "friend_poke");
+  });
+
+  it("defaults send_like times and converts group history to v12 segments", async () => {
+    const likeCtx = createCtx();
+    await handleAction({ action: "qq.send_like", params: { user_id: "777" } }, likeCtx);
+    assert.equal(likeCtx.calls[0].params.times, 10);
+
+    const historyCtx = createCtx({
+      callV11: async () => ({
+        messages: [{
+          message_id: 12,
+          time: 1700000000,
+          sender: { user_id: 777 },
+          group_id: 555,
+          message: [{ type: "text", data: { text: "old" } }],
+        }],
+      }),
+    });
+    const res = await handleAction({
+      action: "qq.get_group_msg_history",
+      params: { group_id: "555", count: 5 },
+    }, historyCtx);
+
+    assert.equal(res.data[0].message_id, "12");
+    assert.equal(res.data[0].group_id, "555");
+    assert.deepEqual(res.data[0].message, [{ type: "text", data: { text: "old" } }]);
+    assert.equal(res.data[0].alt_message, "old");
+
+  });
+});

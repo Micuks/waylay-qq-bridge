@@ -442,7 +442,7 @@ node src/index.js --mode=protocol
 - 正向 WS：`ws://host:3002/`，同端口提供 `/file/` 媒体代理
 - 反向 WS：带 `X-Self-ID`、`X-Client-Role: Universal`、`Authorization: Bearer <token>`
 
-只覆盖基础收发：`send_message` / `delete_message` / `get_self_info` / `get_user_info` / `get_friend_list` / `get_group_*` / `set_group_name` / `leave_group` 等标准动作，消息、通知、请求与 `meta.connect` / `meta.heartbeat` / `meta.status_update` 元事件。频道、HTTP 轮询与 `qq.` 扩展动作作为后续独立改动。完整映射见 [docs/onebot12.md](docs/onebot12.md)。
+只覆盖基础收发：`send_message` / `delete_message` / `get_self_info` / `get_user_info` / `get_friend_list` / `get_group_*` / `set_group_name` / `leave_group` 等标准动作，消息、通知、请求与 `meta.connect` / `meta.heartbeat` / `meta.status_update` 元事件。频道、`qq.` 前缀扩展动作（群名片、管理员、禁言、踢人、戳一戳、群历史、点赞）也已支持。完整映射见 [docs/onebot12.md](docs/onebot12.md)。
 
 ## Milky 协议支持
 

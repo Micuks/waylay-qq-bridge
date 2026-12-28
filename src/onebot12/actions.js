@@ -5,6 +5,8 @@ const { resolveRecallTarget } = require("../onebot/actions");
 const {
   SegmentError,
   v12MessageToV11,
+  v11MessageToV12,
+  altMessage,
 } = require("./message");
 const { v12VersionInfo, selfOf } = require("./events");
 const { RTC, ApiError } = require("./errors");
@@ -29,6 +31,12 @@ function requireId(params, key, label) {
   if (raw === undefined || raw === null || str(raw).trim() === "") {
     throw new ApiError(RTC.BAD_PARAM, `缺少参数 ${key}${label ? `（${label}）` : ""}`);
   }
+  return str(raw).trim();
+}
+
+function optionalId(params, key) {
+  const raw = params?.[key];
+  if (raw === undefined || raw === null || str(raw).trim() === "") return "";
   return str(raw).trim();
 }
 
@@ -207,6 +215,102 @@ actions.delete_message = async (params, ctx) => {
   return runAction(ctx.adapter, recallMessage, { message_id });
 };
 
+// ---------------------------------------------------------------- QQ 扩展动作
+
+actions["qq.set_group_member_card"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  const card = str(params?.card ?? "");
+  await ctx.callV11("set_group_card", { group_id: groupId, user_id: userId, card });
+  return null;
+};
+
+actions["qq.set_group_member_admin"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  const enable = params?.enable;
+  if (typeof enable !== "boolean") throw new ApiError(RTC.BAD_PARAM, "enable 必须是布尔值");
+  await ctx.callV11("set_group_admin", { group_id: groupId, user_id: userId, enable });
+  return null;
+};
+
+actions["qq.set_group_member_mute"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  const duration = Number(params?.duration ?? 0);
+  if (!Number.isFinite(duration) || duration < 0) {
+    throw new ApiError(RTC.BAD_PARAM, "duration 必须是非负整数（秒）");
+  }
+  await ctx.callV11("set_group_ban", {
+    group_id: groupId,
+    user_id: userId,
+    duration: Math.floor(duration),
+  });
+  return null;
+};
+
+actions["qq.set_group_whole_mute"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const duration = Number(params?.duration ?? 0);
+  if (!Number.isFinite(duration) || duration < 0) {
+    throw new ApiError(RTC.BAD_PARAM, "duration 必须是非负整数（秒）");
+  }
+  await ctx.callV11("set_group_whole_ban", {
+    group_id: groupId,
+    enable: Math.floor(duration) > 0,
+  });
+  return null;
+};
+
+actions["qq.kick_group_member"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  await ctx.callV11("set_group_kick", {
+    group_id: groupId,
+    user_id: userId,
+    reject_add_request: Boolean(params?.reject_add_request),
+  });
+  return null;
+};
+
+actions["qq.send_nudge"] = async (params, ctx) => {
+  const groupId = optionalId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  const targetId = optionalId(params, "target_id") || userId;
+  if (groupId) {
+    await ctx.callV11("group_poke", { group_id: groupId, user_id: targetId });
+  } else {
+    await ctx.callV11("friend_poke", { user_id: targetId });
+  }
+  return null;
+};
+
+actions["qq.get_group_msg_history"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const history = await ctx.callV11("get_group_msg_history", {
+    group_id: groupId,
+    count: Number(params?.count) || 20,
+  });
+  const messages = Array.isArray(history?.messages) ? history.messages : [];
+  return messages.map((m) => {
+    const message = v11MessageToV12(m.message);
+    return {
+      message_id: str(m.message_id),
+      time: Number(m.time) || 0,
+      message,
+      alt_message: altMessage(message),
+      user_id: str(m.sender?.user_id || m.user_id || ""),
+      ...(m.group_id ? { group_id: str(m.group_id) } : {}),
+    };
+  });
+};
+
+actions["qq.send_like"] = async (params, ctx) => {
+  const userId = requireId(params, "user_id");
+  await ctx.callV11("send_like", { user_id: userId, times: Number(params?.times) || 10 });
+  return null;
+};
+
 // ---------------------------------------------------------------- dispatch
 
 /** 执行动作请求体 { action, params, echo }。 */
@@ -237,7 +341,13 @@ async function handleAction(request, ctx) {
     }
   }
 
-  const handler = Object.hasOwn(actions, name) ? actions[name] : null;
+  // 扩展动作同时接受带 qq. 前缀和不带前缀的写法
+  const resolved = Object.hasOwn(actions, name)
+    ? name
+    : Object.hasOwn(actions, "qq." + name)
+      ? "qq." + name
+      : "";
+  const handler = resolved ? actions[resolved] : null;
   if (!handler) {
     return reply("failed", RTC.UNSUPPORTED_ACTION, null, `不支持的动作: ${name}`);
   }
