@@ -8,6 +8,7 @@
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-≥18-green.svg)](https://nodejs.org/)
+[![CI](https://github.com/Micuks/waylay-qq-bridge/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Micuks/waylay-qq-bridge/actions/workflows/ci.yml)
 [![QQ Version](https://img.shields.io/badge/QQ-3.2.36-blue.svg)](https://im.qq.com/linuxqq/index.shtml)
 [![OneBot v11](https://img.shields.io/badge/OneBot-v11-black.svg)](https://github.com/botuniverse/onebot-11)
 [![Milky](https://img.shields.io/badge/Milky-v1-purple.svg)](#milky-协议支持)

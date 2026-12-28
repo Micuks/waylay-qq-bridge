@@ -2,6 +2,13 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 变更
+
+- CI 覆盖 Node 18 / 20 / 22 三个版本，安装依赖（`npm ci --omit=dev`）后再跑测试，并增加 `node --check` 语法检查、并发取消与超时限制；`release.yml` 同样补上依赖安装、超时与 release 并发保护。
+- CI 新增 Docker 构建校验任务：在 PR 上分别构建 `Dockerfile` 与 `Dockerfile.protocol`（amd64、不推送、复用 GHA 缓存），把镜像构建问题提前到合并前发现。
+
 ## [0.6.2] - 2026-12-23
 
 ### 新增
