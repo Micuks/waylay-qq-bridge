@@ -11,6 +11,7 @@
 
 ### 变更
 
+- 抽出 OneBot v11 / v12 适配器共用的反向 WS 连接管理、正向客户端集合与 `/file/` 媒体代理（`src/onebot-common/`）：重连、换账号、去重、停止等语义只保留一份实现，两个版本只保留各自的握手头、鉴权与消息格式，行为与日志保持不变。
 - CI 覆盖 Node 18 / 20 / 22 三个版本，安装依赖（`npm ci --omit=dev`）后再跑测试，并增加 `node --check` 语法检查、并发取消与超时限制；`release.yml` 同样补上依赖安装、超时与 release 并发保护。
 - CI 新增 Docker 构建校验任务：在 PR 上分别构建 `Dockerfile` 与 `Dockerfile.protocol`（amd64、不推送、复用 GHA 缓存），把镜像构建问题提前到合并前发现。
 
