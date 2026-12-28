@@ -59,7 +59,10 @@ function parseConfig(argv = process.argv, env = process.env) {
     onebot12WsHost: env.ONEBOT12_WS_HOST || env.ONEBOT_WS_HOST || "0.0.0.0",
     onebot12WsReverseUrls: parseJsonArray(env.ONEBOT12_WS_REVERSE_URLS || ""),
     onebot12Token: env.ONEBOT12_TOKEN || "",
+    onebot12HttpPort: parseInt(env.ONEBOT12_HTTP_PORT || "0"),
+    onebot12HttpHost: env.ONEBOT12_HTTP_HOST || "",
     onebot12HeartbeatIntervalMs: parseNonNegativeInt(env.ONEBOT12_HEARTBEAT_INTERVAL_MS, 30000),
+    onebot12EventBufferSize: parseNonNegativeInt(env.ONEBOT12_EVENT_BUFFER_SIZE, 1000),
 
     // Milky protocol config
     milkyPort: parseInt(env.MILKY_HTTP_PORT || "0"),
@@ -94,6 +97,8 @@ function parseConfig(argv = process.argv, env = process.env) {
       // token 里可能含 '='（如 base64 尾部填充），不能按第一个 '=' 截断
       config.onebot12Token = arg.split("=").slice(1).join("=");
     }
+    if (arg.startsWith("--onebot12-http-port=")) config.onebot12HttpPort = parseInt(arg.split("=")[1]);
+    if (arg.startsWith("--onebot12-http-host=")) config.onebot12HttpHost = arg.split("=")[1];
     if (arg.startsWith("--milky-port=")) config.milkyPort = parseInt(arg.split("=")[1]);
     if (arg.startsWith("--milky-token=")) config.milkyToken = arg.split("=")[1];
     if (arg.startsWith("--milky-webhook=")) {
@@ -149,7 +154,7 @@ async function start(boot) {
   }
 
   // OneBot v12 adapter
-  const hasOneBot12 = config.onebot12WsPort || config.onebot12WsReverseUrls.length;
+  const hasOneBot12 = config.onebot12WsPort || config.onebot12HttpPort || config.onebot12WsReverseUrls.length;
   let onebot12Adapter = null;
   if (hasOneBot12) {
     const { OneBot12Adapter } = require("./onebot12/adapter");
@@ -159,7 +164,10 @@ async function start(boot) {
         wsHost: config.onebot12WsHost,
         wsReverseUrls: config.onebot12WsReverseUrls,
         token: config.onebot12Token,
+        httpPort: config.onebot12HttpPort,
+        httpHost: config.onebot12HttpHost,
         heartbeatIntervalMs: config.onebot12HeartbeatIntervalMs,
+        eventBufferSize: config.onebot12EventBufferSize,
       },
       bridge
     );

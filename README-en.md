@@ -239,7 +239,9 @@ environment:
 | `ONEBOT12_WS_HOST` | `ONEBOT_WS_HOST` / `0.0.0.0` | OneBot v12 listen address |
 | `ONEBOT12_WS_REVERSE_URLS` | `[]` | OneBot v12 reverse WS URL list (JSON array) |
 | `ONEBOT12_TOKEN` | — | Access token for OneBot v12 auth |
+| `ONEBOT12_HTTP_PORT` | `0` | Dedicated OneBot v12 HTTP API port (0 = disabled) |
 | `ONEBOT12_HEARTBEAT_INTERVAL_MS` | `30000` | OneBot v12 heartbeat interval (ms) |
+| `ONEBOT12_EVENT_BUFFER_SIZE` | `1000` | `get_latest_events` buffer size (0 = unlimited) |
 | `MUSIC_SIGN_URL` | — | Music card signing server URL (required for OneBot `music` segments; QQ rejects unsigned music Ark cards) |
 | `MUSIC_SIGN_TOKEN` | — | Optional Bearer token for the music card signing server |
 | `MILKY_HTTP_PORT` | `0` | Milky HTTP, WebSocket and SSE port. Zero disables the adapter. |
@@ -439,7 +441,7 @@ ONEBOT12_TOKEN=your_token \
 node src/index.js --mode=protocol
 ```
 
-- Forward WS: `ws://host:3002/`, with the `/file/` media proxy on the same port
+- Forward WS: `ws://host:3002/`, with the `/file/` media proxy and the HTTP action endpoint (`POST /`) on the same port
 - Reverse WS: sends `X-Self-ID`, `X-Client-Role: Universal`, `Authorization: Bearer <token>`
 
 Covers basic send/receive only: `send_message`, `delete_message`, `get_self_info`, `get_user_info`, `get_friend_list`, `get_group_*`, `set_group_name`, `leave_group`, plus message / notice / request events and `meta.connect` / `meta.heartbeat` / `meta.status_update`. Channels, HTTP polling and `qq.` extension actions follow as separate changes. See [docs/onebot12.md](docs/onebot12.md) for the full mapping.

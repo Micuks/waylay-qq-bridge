@@ -2,6 +2,7 @@
 
 const { describe, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 
 const {
   v11MessageToV12,
@@ -557,5 +558,81 @@ describe("onebot12 review regressions", () => {
     assert.equal(handshake.options.headers["X-Self-ID"], "10001");
     assert.equal(handshake.options.headers.Authorization, "Bearer t");
     assert.deepEqual(adapter._reverseHandshake("10001", false).protocols, []);
+  });
+});
+
+// ---------------------------------------------------------------- http
+
+function mockReq(body, headers = {}) {
+  const req = new EventEmitter();
+  req.headers = headers;
+  process.nextTick(() => {
+    if (body !== undefined) req.emit("data", Buffer.from(body));
+    req.emit("end");
+  });
+  return req;
+}
+
+function mockRes() {
+  return {
+    statusCode: 0,
+    body: "",
+    writeHead(code) { this.statusCode = code; },
+    end(payload) { this.body = payload; },
+  };
+}
+
+describe("onebot12 http transport", () => {
+  it("buffers events and drains them by limit", () => {
+    const adapter = createAdapter({ eventBufferSize: 2 });
+    for (let i = 0; i < 5; i++) {
+      adapter._broadcast({ id: String(i), type: "message", detail_type: "group" });
+    }
+    assert.deepEqual(adapter.takeEvents(0, 0).map((e) => e.id), ["3", "4"]);
+    assert.equal(adapter.takeEvents(0, 0).length, 0);
+  });
+
+  it("waits for the timeout when the buffer is empty", async () => {
+    const adapter = createAdapter();
+    const started = Date.now();
+    assert.deepEqual(await adapter.takeEvents(10, 40), []);
+    assert.ok(Date.now() - started >= 20);
+  });
+
+  it("answers get_latest_events from the adapter buffer", async () => {
+    const adapter = createAdapter();
+    adapter._broadcast({ id: "a", type: "message", detail_type: "private" });
+    const ctx = { ...createCtx(), adapter };
+    const res = await handleAction({ action: "get_latest_events", params: { limit: 10 } }, ctx);
+    assert.equal(res.status, "ok");
+    assert.equal(res.data.length, 1);
+    assert.equal(res.data[0].id, "a");
+  });
+
+  it("serves actions over POST with token auth", async () => {
+    const adapter = createAdapter({ token: "t" });
+    const url = new URL("http://localhost/");
+
+    const unauthorized = mockRes();
+    await adapter._serveActionRequest(mockReq("{}"), unauthorized, url, "");
+    assert.equal(unauthorized.statusCode, 401);
+
+    const ok = mockRes();
+    await adapter._serveActionRequest(
+      mockReq(JSON.stringify({ action: "get_version", params: {}, echo: "e" }), { authorization: "Bearer t" }),
+      ok, url, ""
+    );
+    assert.equal(ok.statusCode, 200);
+    assert.equal(JSON.parse(ok.body).data.onebot_version, "12");
+    assert.equal(JSON.parse(ok.body).echo, "e");
+
+    const pathAction = mockRes();
+    await adapter._serveActionRequest(mockReq("{}", { authorization: "Bearer t" }), pathAction, url, "get_version");
+    assert.equal(JSON.parse(pathAction.body).status, "ok");
+
+    const badJson = mockRes();
+    await adapter._serveActionRequest(mockReq("not json", { authorization: "Bearer t" }), badJson, url, "");
+    assert.equal(badJson.statusCode, 400);
+
   });
 });

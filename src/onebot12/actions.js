@@ -84,6 +84,15 @@ actions.get_status = async (params, ctx) => {
   };
 };
 
+actions.get_latest_events = async (params, ctx) => {
+  const limit = params?.limit === undefined ? 0 : Number(params.limit);
+  if (!Number.isFinite(limit) || limit < 0) {
+    throw new ApiError(RTC.BAD_PARAM, "limit 必须是非负整数");
+  }
+  const timeout = Number(params?.timeout) || 0;
+  return ctx.adapter.takeEvents(limit, timeout);
+};
+
 // ---------------------------------------------------------------- user
 
 actions.get_self_info = async (params, ctx) => {
