@@ -103,7 +103,8 @@ OneBot 12 核心动作之外，QQ 专有能力以 `qq.` 前缀扩展。带前缀
 ### 频道消息事件
 
 `type: "message"`，`detail_type: "channel"`，附带 `guild_id`、`channel_id`、`message_id`、`message`、`alt_message`、`user_id`。
-频道消息由适配器直接从内核 `chatType=3` 的消息构造（v11 翻译器只处理私聊/群聊），`user_id` 为频道内的 `tinyId`。
+频道消息由适配器直接从内核 `chatType=3` 的消息构造（v11 翻译器只处理私聊/群聊），`user_id` 为频道内的 `tinyId`，19 位 ID 一律按字符串保留，不经 `Number` 转换。
+回复段里的 `message_id` 会映射成与事件相同的短 ID，客户端可以直接拿事件里的 `message_id` 回发。
 
 ### 通知事件
 
@@ -153,6 +154,9 @@ OneBot 12 核心动作之外，QQ 专有能力以 `qq.` 前缀扩展。带前缀
 
 - 频道消息收发与查询都依赖 NTQQ 的 `GuildService`。**纯协议模式（`WAYLAY_MODE=protocol`）没有 GuildService，也没有 `chatType=3` 的收发路由**（直接发送会退化成好友消息），因此 `detail_type: "channel"` 的发送、频道消息撤回与所有频道查询都会返回 `retcode: 34001` 并说明缺失项，而不是发错地方或返回空列表；
 - `desktop` / `standalone` 模式下会做方法探测（`getGuildList` / `getChannelList` / `getGuildMemberList` / `getChannelMemberList` / `setGuildName` / `setChannelName` / `quitGuild` / `quitChannel` 等），内核提供哪个就用哪个，未提供则同样返回 `34001`；
+- 内核返回 `{ result: 非 0, errMsg }` 视为平台拒绝，返回 `34000` 并带上 `errMsg`，不会当成成功的空列表；
+- 群组成员列表按 `hasMore` 分页拉取（每页 200，最多 100 页）；查不到成员或频道时返回 `35000`，不再返回空名字的成功结果；
+- 频道查询会在每次内核调用后复核 `session epoch`，账号切换或会话重置后旧请求直接作废（`34000`），不会把新账号的数据回给旧请求；
 - 频道成员增减、频道新建/删除这类通知依赖内核的 Guild 监听事件，当前未接线，因此不会推送。
 
 ## 消息段

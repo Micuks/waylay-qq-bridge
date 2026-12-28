@@ -1075,3 +1075,189 @@ describe("onebot12 channel support", () => {
     assert.equal(res.retcode, 34001);
   });
 });
+
+// ---------------------------------------------------------------- channel review regressions
+
+describe("onebot12 channel review regressions", () => {
+  it("invalidates guild queries when the session changes mid-flight", async () => {
+    const ctx = createCtx();
+    let resolveList;
+    const bridge = {
+      ...createMockBridge(),
+      _sessionEpoch: 1,
+      session: {
+        getGuildService: () => ({
+          getGuildList: () => new Promise((resolve) => { resolveList = resolve; }),
+        }),
+      },
+    };
+    ctx.bridge = bridge;
+
+    const pending = handleAction({ action: "get_guild_list", params: {} }, ctx);
+    bridge._sessionEpoch = 2; // 切换账号 / 重置会话
+    resolveList({ result: 0, guilds: [{ guildId: "1", guildName: "old-account" }] });
+
+    const res = await pending;
+    assert.equal(res.status, "failed");
+    assert.equal(res.retcode, 34000);
+    assert.match(res.message, /会话已切换/);
+  });
+
+  it("rejects stale guild info fallback instead of returning the new account", async () => {
+    const ctx = createCtx();
+    let resolveList;
+    const bridge = {
+      ...createMockBridge(),
+      _sessionEpoch: 5,
+      session: {
+        getGuildService: () => ({
+          getGuildInfo: async () => ({}),
+          getGuildList: () => new Promise((resolve) => { resolveList = resolve; }),
+        }),
+      },
+    };
+    ctx.bridge = bridge;
+
+    const pending = handleAction({ action: "get_guild_info", params: { guild_id: "12345" } }, ctx);
+    await new Promise((r) => setTimeout(r, 10));
+    bridge._sessionEpoch = 6;
+    resolveList({ result: 0, guilds: [{ guildId: "12345", guildName: "new-account" }] });
+
+    const res = await pending;
+    assert.equal(res.retcode, 34000);
+    assert.equal(res.data, null);
+  });
+
+  it("treats non-zero GuildService results as platform rejection", async () => {
+    const ctx = createCtx();
+    ctx.bridge = {
+      ...createMockBridge(),
+      session: {
+        getGuildService: () => ({
+          getGuildList: async () => ({ result: 1, errMsg: "denied" }),
+          setChannelName: async () => ({ result: 1, errMsg: "denied" }),
+        }),
+      },
+    };
+
+    const list = await handleAction({ action: "get_guild_list", params: {} }, ctx);
+    assert.equal(list.retcode, 34000);
+    assert.match(list.message, /denied/);
+
+    const rename = await handleAction({
+      action: "set_channel_name",
+      params: { guild_id: "1", channel_id: "2", channel_name: "x" },
+    }, ctx);
+    assert.equal(rename.retcode, 34000);
+  });
+
+  it("paginates guild members and reports missing members as 35000", async () => {
+    const page1 = Array.from({ length: 200 }, (_, i) => ({ tinyId: String(1000 + i), nick: `u${i}` }));
+    const page2 = [{ tinyId: "999999999999999999", nick: "last" }];
+    const starts = [];
+    const ctx = createCtx();
+    ctx.bridge = {
+      ...createMockBridge(),
+      session: {
+        getGuildService: () => ({
+          getGuildMemberList: async (guildId, start) => {
+            starts.push(start);
+            return start === 0
+              ? { result: 0, members: page1, hasMore: true }
+              : { result: 0, members: page2, hasMore: false };
+          },
+        }),
+      },
+    };
+
+    const info = await handleAction({
+      action: "get_guild_member_info",
+      params: { guild_id: "1", user_id: "999999999999999999" },
+    }, ctx);
+    assert.equal(info.status, "ok");
+    assert.equal(info.data.user_name, "last");
+    assert.deepEqual(starts, [0, 200]);
+
+    const missing = await handleAction({
+      action: "get_guild_member_info",
+      params: { guild_id: "1", user_id: "404" },
+    }, ctx);
+    assert.equal(missing.retcode, 35000);
+  });
+
+  it("reports missing channel members as 35000", async () => {
+    const ctx = createCtx();
+    ctx.bridge = {
+      ...createMockBridge(),
+      session: {
+        getGuildService: () => ({
+          getChannelMemberList: async () => ({ result: 0, members: [] }),
+        }),
+      },
+    };
+    const res = await handleAction({
+      action: "get_channel_member_info",
+      params: { guild_id: "1", channel_id: "2", user_id: "404" },
+    }, ctx);
+    assert.equal(res.retcode, 35000);
+  });
+
+  it("maps reply ids to short ids and keeps 19-digit ids as strings", () => {
+    const adapter = createAdapter();
+    const socket = fakeSocket();
+    adapter.forwardClients.add(socket);
+
+    const nativeId = "9876543210001";
+    const shortId = adapter.eventTranslator.createShortId(nativeId);
+    adapter.pushEvent("nodeIKernelMsgListener", "onRecvMsg", {
+      msgId: nativeId,
+      chatType: 3,
+      peerUid: "67890",
+      guildId: "12345",
+      senderUin: "1234567890123456789",
+      msgTime: "1700000000",
+      msgType: 1,
+      sendNickName: "nick",
+      elements: [
+        { textElement: { content: "hi", atType: 0 } },
+        { replyElement: { sourceMsgIdInRecords: nativeId } },
+      ],
+    });
+
+    const event = socket.sent[0];
+    assert.equal(event.message_id, String(shortId));
+    assert.equal(event.user_id, "1234567890123456789");
+    const reply = event.message.find((seg) => seg.type === "reply");
+    assert.equal(reply.data.message_id, String(shortId));
+  });
+
+  it("recalls channel messages when the kernel only reports peerUin", async () => {
+    const adapter = createAdapter();
+    const socket = fakeSocket();
+    adapter.forwardClients.add(socket);
+    adapter.pushEvent("nodeIKernelMsgListener", "onRecvMsg", {
+      msgId: "3_67890_1",
+      chatType: 3,
+      peerUin: "67890",
+      guildId: "12345",
+      senderUin: "777",
+      msgTime: "1700000000",
+      msgType: 1,
+      elements: [{ textElement: { content: "x", atType: 0 } }],
+    });
+    const event = socket.sent[0];
+
+    const ctx = adapter._ctx();
+    let recalled = null;
+    ctx.bridge.session = {
+      getGuildService: () => ({}),
+      getMsgService: () => ({
+        recallMsg: async (peer, ids) => { recalled = { peer, ids }; return { result: 0 }; },
+      }),
+    };
+
+    const res = await handleAction({ action: "delete_message", params: { message_id: event.message_id } }, ctx);
+    assert.equal(res.status, "ok");
+    assert.deepEqual(recalled.peer, { chatType: 3, peerUid: "67890", guildId: "12345" });
+  });
+});

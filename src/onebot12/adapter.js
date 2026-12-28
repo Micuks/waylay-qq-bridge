@@ -452,14 +452,14 @@ class OneBot12Adapter {
     const options = { online: this.isOnline(), interval: this._heartbeatIntervalMs };
     for (const v11Event of v11Events) {
       for (const event of v11EventToV12(v11Event, this.selfId, options)) {
-        this._broadcast(event);
+        this._broadcast(this._mapReplyIds(event));
       }
     }
 
     // 频道消息不走 v11 翻译器（chatType=3 不在其分支里），这里直接构造
     if (listenerName === "nodeIKernelMsgListener") {
       for (const event of this._channelEvents(eventName, data)) {
-        this._broadcast(event);
+        this._broadcast(this._mapReplyIds(event));
       }
     }
 
@@ -483,14 +483,16 @@ class OneBot12Adapter {
       time: parseInt(msg.msgTime) || Math.floor(Date.now() / 1000),
       self_id: Number(this.selfId) || 0,
       message: segments,
-      user_id: Number(msg.senderUin) || 0,
+      // 频道 ID 可能是 19 位，Number 会丢精度，统一保留字符串
+      user_id: msg.senderUin == null ? "" : String(msg.senderUin),
       sender: {
-        user_id: Number(msg.senderUin) || 0,
+        user_id: msg.senderUin == null ? "" : String(msg.senderUin),
         nickname: msg.sendNickName || "",
         card: msg.senderMemberName || msg.sendMemberName || "",
       },
       _ntMsgSeq: msg.msgSeq || "0",
-      _peerUid: msg.peerUid || "",
+      // 有些内核事件只带 peerUin，撤回时同样要能定位
+      _peerUid: msg.peerUid || msg.peerUin || "",
       _chatType: 3,
       _guildId: msg.guildId || "",
     });
@@ -551,6 +553,23 @@ class OneBot12Adapter {
     }
 
     return [];
+  }
+
+  /**
+   * 回复段里的 id 是内核原生 msgId，事件里的 message_id 是短 ID。
+   * 统一成短 ID，客户端拿事件里的 message_id 才能直接回发。
+   */
+  _mapReplyIds(event) {
+    if (!event || event.type !== "message" || !Array.isArray(event.message)) return event;
+    const map = this.eventTranslator?._msgIdMap;
+    if (!map) return event;
+    for (const seg of event.message) {
+      if (seg?.type === "reply" && seg.data?.message_id) {
+        const short = map.get(String(seg.data.message_id));
+        if (short !== undefined) seg.data.message_id = String(short);
+      }
+    }
+    return event;
   }
 
   _broadcast(event) {
