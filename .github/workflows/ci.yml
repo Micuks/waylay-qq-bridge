@@ -5,16 +5,41 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # package.json declares engines >=18; keep the floor and the current LTS covered.
+        node-version: ["18", "20", "22"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --omit=dev
+
+      - name: Syntax check JavaScript
+        run: |
+          set -e
+          for f in $(find src scripts -name '*.js' -type f); do
+            node --check "$f"
+          done
 
       - name: Run unit tests
         run: node --test test/*.test.js
@@ -26,3 +51,30 @@ jobs:
 
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
+
+  docker-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - file: Dockerfile
+            scope: full
+          - file: Dockerfile.protocol
+            scope: protocol
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Build only, no push: catches Dockerfile breakage on PRs instead of at release time.
+      - name: Build ${{ matrix.file }} (amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=${{ matrix.scope }}
+          cache-to: type=gha,scope=${{ matrix.scope }},mode=max

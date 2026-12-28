@@ -15,9 +15,14 @@ permissions:
   contents: write
   packages: write
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -50,6 +55,9 @@ jobs:
             exit 1
           fi
 
+      - name: Install dependencies
+        run: npm ci --omit=dev
+
       - name: Run unit tests
         run: node --test test/*.test.js
 
@@ -62,6 +70,7 @@ jobs:
   docker:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     outputs:
       dockerhub_pushed: ${{ steps.dockerhub_check.outputs.enabled }}
     steps:
@@ -156,6 +165,7 @@ jobs:
   release:
     needs: [test, docker]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
