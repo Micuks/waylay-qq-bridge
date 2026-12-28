@@ -6,10 +6,16 @@ const { WebSocketServer, WebSocket } = require("ws");
 const { mapReplacer, sendWebSocket } = require("../transport");
 const { runAction, GroupMemberPreload } = require("../adapter-session");
 const { EventTranslator } = require("../onebot/events");
-const { setFileProxyBase, getFileProxyBase, getImageFilePath } = require("../onebot/message");
+const { setFileProxyBase, getFileProxyBase, getImageFilePath, ntToOneBot } = require("../onebot/message");
 const { handlers: v11Handlers } = require("../onebot/actions");
 const { handleAction } = require("./actions");
-const { v11EventToV12, statusUpdateEvent, v12VersionInfo } = require("./events");
+const {
+  v11EventToV12,
+  statusUpdateEvent,
+  v12VersionInfo,
+  channelMessageEvent,
+  channelMessageDeleteEvent,
+} = require("./events");
 const { ReverseWsManager, serveMediaFile } = require("../onebot-common");
 
 const DEFAULT_HEARTBEAT_MS = 30000;
@@ -450,9 +456,101 @@ class OneBot12Adapter {
       }
     }
 
+    // 频道消息不走 v11 翻译器（chatType=3 不在其分支里），这里直接构造
+    if (listenerName === "nodeIKernelMsgListener") {
+      for (const event of this._channelEvents(eventName, data)) {
+        this._broadcast(event);
+      }
+    }
+
     if (listenerName === "nodeIKernelGroupListener" && eventName === "onGroupListUpdate") {
       this.memberPreload.schedule();
     }
+  }
+
+  // ---- channel (guild) events ----
+
+  _msgList(data) {
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data?.msgList)) return data.msgList;
+    return data ? [data] : [];
+  }
+
+  _cacheChannelMessage(msg) {
+    const shortId = this.eventTranslator.createShortId(msg.msgId);
+    const segments = ntToOneBot(msg.elements, msg);
+    this.eventTranslator.cacheMsg(shortId, {
+      time: parseInt(msg.msgTime) || Math.floor(Date.now() / 1000),
+      self_id: Number(this.selfId) || 0,
+      message: segments,
+      user_id: Number(msg.senderUin) || 0,
+      sender: {
+        user_id: Number(msg.senderUin) || 0,
+        nickname: msg.sendNickName || "",
+        card: msg.senderMemberName || msg.sendMemberName || "",
+      },
+      _ntMsgSeq: msg.msgSeq || "0",
+      _peerUid: msg.peerUid || "",
+      _chatType: 3,
+      _guildId: msg.guildId || "",
+    });
+    return shortId;
+  }
+
+  _channelEvents(eventName, data) {
+    if (eventName === "onAddSendMsg") {
+      // 自己发出的频道消息只入缓存，供 delete_message 使用（与 v11 行为一致）
+      for (const msg of this._msgList(data)) {
+        if (msg && msg.chatType === 3 && msg.msgId && msg.msgId !== "0") {
+          this._cacheChannelMessage(msg);
+        }
+      }
+      return [];
+    }
+
+    if (eventName === "onRecvMsg" || eventName === "onRecvActiveMsg") {
+      const events = [];
+      for (const msg of this._msgList(data)) {
+        if (!msg || msg.chatType !== 3 || !msg.msgId) continue;
+        const shortId = this._cacheChannelMessage(msg);
+        const cached = this.eventTranslator.getCachedMsg(shortId);
+        events.push(channelMessageEvent({
+          time: parseInt(msg.msgTime) || Math.floor(Date.now() / 1000),
+          selfId: this.selfId,
+          messageId: shortId,
+          segments: cached?.message || [],
+          guildId: msg.guildId || "",
+          channelId: msg.peerUid || msg.peerUin || "",
+          userId: msg.senderUin || "",
+          sender: {
+            nickname: msg.sendNickName || "",
+            card: msg.senderMemberName || msg.sendMemberName || "",
+          },
+        }));
+      }
+      return events;
+    }
+
+    if (eventName === "onMsgInfoListUpdate") {
+      const events = [];
+      for (const msg of this._msgList(data)) {
+        if (!msg || msg.chatType !== 3) continue;
+        if (!msg.recallTime || msg.recallTime === "0") continue;
+        const shortId = this.eventTranslator._msgIdMap.get(msg.msgId) || 0;
+        events.push(channelMessageDeleteEvent({
+          time: Math.floor(Date.now() / 1000),
+          selfId: this.selfId,
+          messageId: shortId,
+          guildId: msg.guildId || "",
+          channelId: msg.peerUid || msg.peerUin || "",
+          userId: msg.senderUin || "",
+          operatorId: msg.senderUin || "",
+        }));
+      }
+      return events;
+    }
+
+    return [];
   }
 
   _broadcast(event) {

@@ -291,7 +291,7 @@ describe("onebot12 actions", () => {
 
     const badDetail = await handleAction({
       action: "send_message",
-      params: { detail_type: "channel", guild_id: "1", channel_id: "2", message: "hi" },
+      params: { detail_type: "guild", message: "hi" },
     }, createCtx());
     assert.equal(badDetail.retcode, 10004);
   });
@@ -880,5 +880,198 @@ describe("onebot12 qq extension actions", () => {
     assert.equal(res.status, "failed");
     assert.equal(res.retcode, 10002);
     assert.match(res.message, /暂不支持/);
+  });
+});
+
+// ---------------------------------------------------------------- channel
+
+function channelMsg(overrides = {}) {
+  return {
+    msgId: "9876543210001",
+    chatType: 3,
+    peerUid: "67890",
+    guildId: "12345",
+    senderUin: "777",
+    msgTime: "1700000000",
+    msgType: 1,
+    sendNickName: "nick",
+    elements: [{ textElement: { content: "channel hi", atType: 0 } }],
+    ...overrides,
+  };
+}
+
+describe("onebot12 channel support", () => {
+  it("emits message.channel for chatType=3 messages", () => {
+    const adapter = createAdapter();
+    adapter.pushEvent("nodeIKernelMsgListener", "onRecvMsg", channelMsg());
+
+    const socket = fakeSocket();
+    adapter.forwardClients.add(socket);
+    adapter.pushEvent("nodeIKernelMsgListener", "onRecvMsg", channelMsg({ msgId: "9876543210002" }));
+
+    const event = socket.sent[0];
+    assert.equal(event.type, "message");
+    assert.equal(event.detail_type, "channel");
+    assert.equal(event.guild_id, "12345");
+    assert.equal(event.channel_id, "67890");
+    assert.equal(event.user_id, "777");
+    assert.equal(event.alt_message, "channel hi");
+  });
+
+  it("emits channel_message_delete on channel recall", () => {
+    const adapter = createAdapter();
+    const socket = fakeSocket();
+    adapter.forwardClients.add(socket);
+
+    adapter.pushEvent("nodeIKernelMsgListener", "onRecvMsg", channelMsg());
+    const messageId = socket.sent[0].message_id;
+
+    adapter.pushEvent("nodeIKernelMsgListener", "onMsgInfoListUpdate", {
+      msgId: "9876543210001",
+      chatType: 3,
+      peerUid: "67890",
+      guildId: "12345",
+      senderUin: "777",
+      recallTime: "1700000001",
+    });
+
+    const recall = socket.sent[1];
+    assert.equal(recall.detail_type, "channel_message_delete");
+    assert.equal(recall.message_id, messageId);
+    assert.equal(recall.guild_id, "12345");
+    assert.equal(recall.channel_id, "67890");
+  });
+
+  it("caches self-sent channel messages without emitting them", () => {
+    const adapter = createAdapter();
+    const socket = fakeSocket();
+    adapter.forwardClients.add(socket);
+    adapter.pushEvent("nodeIKernelMsgListener", "onAddSendMsg", channelMsg({ msgId: "5550001" }));
+    assert.equal(socket.sent.length, 0);
+    assert.ok(adapter.eventTranslator._msgIdMap.has("5550001"));
+  });
+
+  it("sends channel messages with a chatType=3 peer", async () => {
+    const sent = [];
+    const bridge = {
+      eventUin: "10001",
+      selfInfo: { uin: "10001", nickName: "Waylay" },
+      _sessionEpoch: 0,
+      isOnline: () => true,
+      session: {
+        getGuildService: () => ({}),
+        getMsgService: () => ({
+          sendMsg: async (type, peer, elements) => {
+            sent.push({ peer, elements });
+            return { msgId: "999" };
+          },
+          getRichMediaFilePathForGuild: () => "",
+        }),
+      },
+    };
+    const translator = new EventTranslator(bridge);
+    const ctx = {
+      adapter: {},
+      bridge,
+      eventTranslator: translator,
+      selfId: "10001",
+      isOnline: () => true,
+      callV11: async () => ({}),
+    };
+
+    const res = await handleAction({
+      action: "send_message",
+      params: {
+        detail_type: "channel",
+        guild_id: "12345",
+        channel_id: "67890",
+        message: [{ type: "text", data: { text: "hi" } }],
+      },
+    }, ctx);
+
+    assert.equal(res.status, "ok");
+    assert.deepEqual(sent[0].peer, { chatType: 3, peerUid: "67890", guildId: "12345" });
+    assert.equal(typeof res.data.message_id, "string");
+  });
+
+  it("refuses channel sends when the mode has no channel routing", async () => {
+    const res = await handleAction({
+      action: "send_message",
+      params: { detail_type: "channel", guild_id: "12345", channel_id: "67890", message: "hi" },
+    }, createCtx());
+    assert.equal(res.retcode, 34001);
+    assert.match(res.message, /GuildService/);
+  });
+
+  it("reports 34001 when the kernel has no GuildService", async () => {
+    const ctx = createCtx();
+    ctx.bridge = { ...createMockBridge(), session: {} };
+    const res = await handleAction({ action: "get_guild_list", params: {} }, ctx);
+    assert.equal(res.retcode, 34001);
+    assert.match(res.message, /GuildService/);
+  });
+
+  it("normalizes guild, channel and member lists from the guild service", async () => {
+    const ctx = createCtx();
+    ctx.bridge = {
+      ...createMockBridge(),
+      session: {
+        getGuildService: () => ({
+          getGuildList: async () => ({ result: 0, guilds: [{ guildId: "12345", guildName: "G" }] }),
+          getChannelList: async () => ({ result: 0, channels: [{ channelId: "67890", channelName: "C" }] }),
+          getGuildMemberList: async () => ({ result: 0, members: [{ tinyId: "777", nick: "nick", cardName: "card" }] }),
+        }),
+      },
+    };
+
+    assert.deepEqual((await handleAction({ action: "get_guild_list", params: {} }, ctx)).data,
+      [{ guild_id: "12345", guild_name: "G" }]);
+    assert.deepEqual((await handleAction({ action: "get_channel_list", params: { guild_id: "12345" } }, ctx)).data,
+      [{ channel_id: "67890", channel_name: "C" }]);
+    assert.equal((await handleAction({ action: "get_channel_info", params: { guild_id: "12345", channel_id: "67890" } }, ctx)).data.channel_name, "C");
+    assert.deepEqual((await handleAction({ action: "get_guild_member_list", params: { guild_id: "12345" } }, ctx)).data,
+      [{ user_id: "777", user_name: "nick", user_displayname: "card" }]);
+  });
+
+  it("reports 34001 when the guild service lacks a write method", async () => {
+    const ctx = createCtx();
+    ctx.bridge = { ...createMockBridge(), session: { getGuildService: () => ({}) } };
+    const res = await handleAction({
+      action: "set_channel_name",
+      params: { guild_id: "12345", channel_id: "67890", channel_name: "new" },
+    }, ctx);
+    assert.equal(res.retcode, 34001);
+    assert.match(res.message, /setChannelName/);
+
+  });
+
+  it("recalls channel messages with chatType=3 and guildId", async () => {
+    const adapter = createAdapter();
+    const ctx = adapter._ctx();
+    const shortId = ctx.eventTranslator.createShortId("3_67890_1");
+    ctx.eventTranslator.cacheMsg(shortId, { _chatType: 3, _peerUid: "67890", _guildId: "12345" });
+
+    let recalled = null;
+    ctx.bridge.session = {
+      getGuildService: () => ({}),
+      getMsgService: () => ({
+        recallMsg: async (peer, ids) => { recalled = { peer, ids }; return { result: 0 }; },
+      }),
+    };
+
+    const res = await handleAction({ action: "delete_message", params: { message_id: String(shortId) } }, ctx);
+    assert.equal(res.status, "ok");
+    assert.deepEqual(recalled.peer, { chatType: 3, peerUid: "67890", guildId: "12345" });
+  });
+
+  it("refuses channel recall when the mode has no channel routing", async () => {
+    const adapter = createAdapter();
+    const ctx = adapter._ctx();
+    const shortId = ctx.eventTranslator.createShortId("3_67890_2");
+    ctx.eventTranslator.cacheMsg(shortId, { _chatType: 3, _peerUid: "67890", _guildId: "12345" });
+    ctx.bridge.session = { getMsgService: () => ({ recallMsg: async () => ({ result: 0 }) }) };
+
+    const res = await handleAction({ action: "delete_message", params: { message_id: String(shortId) } }, ctx);
+    assert.equal(res.retcode, 34001);
   });
 });

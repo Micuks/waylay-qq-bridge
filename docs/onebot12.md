@@ -4,8 +4,7 @@ Waylay 在原有 OneBot v11 / Milky 之外，提供一个 OneBot v12（OneBot 12
 它复用 v11 的 NTQQ 内核与事件翻译器，只在协议层做重写：**v12 请求 → v11 动作 → NTQQ**，**NTQQ 事件 → v11 事件 → v12 事件**。
 v12 关闭时没有任何代码路径被激活；v11 与 v12 同时开启时共用同一条发送管线与媒体代理。
 
-本适配器覆盖基础收发：连接、鉴权、消息事件、通知/请求事件、元事件、消息发送与撤回、常用查询，以及 HTTP 通信方式与 `get_latest_events` 事件轮询和 `qq.` 扩展动作。
-频道（Guild / Channel）不在本适配器范围内，作为后续独立改动提交。
+本适配器覆盖基础收发：连接、鉴权、消息事件、通知/请求事件、元事件、消息发送与撤回、常用查询，以及 HTTP 轮询（`get_latest_events`）、`qq.` 扩展动作和 QQ 频道（Guild / Channel）收发与查询。
 
 ## 快速开始
 
@@ -60,8 +59,20 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 | `get_group_member_list` | `group_id` | 群成员列表 |
 | `set_group_name` | `group_id`, `group_name` | 设置群名 |
 | `leave_group` | `group_id` | 退群；`is_dismiss=true` 返回 `10004`（内核无解散群能力，暂不支持） |
-| `send_message` | `detail_type`, `group_id`/`user_id`, `message` | `detail_type` 支持 `group`、`private` |
-| `delete_message` | `message_id` | 撤回；无法定位消息时返回 `35000`，平台拒绝时返回 `34000` |
+| `send_message` | `detail_type`, `group_id`/`user_id`/`guild_id`+`channel_id`, `message` | `detail_type` 支持 `group`、`private`、`channel` |
+| `delete_message` | `message_id` | 撤回（含频道消息）；无法定位消息时返回 `35000`，平台拒绝时返回 `34000` |
+| `get_guild_list` | — | 群组（Guild）列表 |
+| `get_guild_info` | `guild_id` | 群组信息 |
+| `set_guild_name` | `guild_id`, `guild_name` | 设置群组名称 |
+| `get_guild_member_list` | `guild_id` | 群组成员列表 |
+| `get_guild_member_info` | `guild_id`, `user_id` | 群组成员信息 |
+| `leave_guild` | `guild_id` | 退出群组 |
+| `get_channel_list` | `guild_id`, `joined_only` | 频道列表 |
+| `get_channel_info` | `guild_id`, `channel_id` | 频道信息 |
+| `set_channel_name` | `guild_id`, `channel_id`, `channel_name` | 设置频道名称 |
+| `get_channel_member_list` | `guild_id`, `channel_id` | 频道成员列表 |
+| `get_channel_member_info` | `guild_id`, `channel_id`, `user_id` | 频道成员信息 |
+| `leave_channel` | `guild_id`, `channel_id` | 退出频道 |
 
 ## QQ 扩展动作
 
@@ -89,6 +100,11 @@ OneBot 12 核心动作之外，QQ 专有能力以 `qq.` 前缀扩展。带前缀
 `type: "message"`，`detail_type` 为 `group` / `private`，附带 `message_id`、`message`、`alt_message`、`user_id`、`group_id`（群聊）。
 另附扩展字段：`qq.sender`（`user_id` / `user_name` / `user_displayname` / `role`）、`qq.chat_type`（`friend` / `temp` / `group`）。
 
+### 频道消息事件
+
+`type: "message"`，`detail_type: "channel"`，附带 `guild_id`、`channel_id`、`message_id`、`message`、`alt_message`、`user_id`。
+频道消息由适配器直接从内核 `chatType=3` 的消息构造（v11 翻译器只处理私聊/群聊），`user_id` 为频道内的 `tinyId`。
+
 ### 通知事件
 
 | v11 通知 | v12 detail_type | sub_type |
@@ -104,6 +120,7 @@ OneBot 12 核心动作之外，QQ 专有能力以 `qq.` 前缀扩展。带前缀
 | `notify.poke` | `qq.nudge` | `poke` |
 | `notify.lucky_king` | `qq.lucky_king` | — |
 | `notify.honor` | `qq.group_honor` | — |
+| 频道消息撤回（chatType=3） | `channel_message_delete` | — |
 
 ### 请求事件
 
@@ -129,6 +146,14 @@ OneBot 12 核心动作之外，QQ 专有能力以 `qq.` 前缀扩展。带前缀
 - 非 `POST` / `GET /file/` 的请求返回 405，不提供匿名状态入口。
 - `get_latest_events`：仅支持 HTTP 轮询（WS 上调用返回 `10002`）；`limit` 为非负整数（0 = 取全部）；`timeout` 为非负整数，单位是**秒**，`timeout > 0` 时最多等待该秒数等首条事件；缓冲区由 `ONEBOT12_EVENT_BUFFER_SIZE` 控制（0 = 不限）。客户端断开时对应的等待者会被清理，事件留在缓冲区给下一次轮询。
 - WS 连接会实时推送事件，同时事件也会进入缓冲区，供 HTTP 轮询读取。
+
+## 频道（Guild / Channel）能力边界
+
+频道消息收发走 `msgService` + `peer { chatType: 3, peerUid: <channel_id>, guildId }`，与群聊共用同一条发送管线，因此：
+
+- 频道消息收发与查询都依赖 NTQQ 的 `GuildService`。**纯协议模式（`WAYLAY_MODE=protocol`）没有 GuildService，也没有 `chatType=3` 的收发路由**（直接发送会退化成好友消息），因此 `detail_type: "channel"` 的发送、频道消息撤回与所有频道查询都会返回 `retcode: 34001` 并说明缺失项，而不是发错地方或返回空列表；
+- `desktop` / `standalone` 模式下会做方法探测（`getGuildList` / `getChannelList` / `getGuildMemberList` / `getChannelMemberList` / `setGuildName` / `setChannelName` / `quitGuild` / `quitChannel` 等），内核提供哪个就用哪个，未提供则同样返回 `34001`；
+- 频道成员增减、频道新建/删除这类通知依赖内核的 Guild 监听事件，当前未接线，因此不会推送。
 
 ## 消息段
 
@@ -166,5 +191,5 @@ OneBot 12 核心动作之外，QQ 专有能力以 `qq.` 前缀扩展。带前缀
 
 ## 后续（不在本次范围）
 
-- 频道（Guild / Channel）：`message.channel`、`channel_message_delete`、`detail_type: "channel"` 发送与撤回、`get_guild_*` / `get_channel_*` 查询
+- 频道成员增减、频道新建/删除通知
 - `upload_file`、MessagePack、Webhook 推送

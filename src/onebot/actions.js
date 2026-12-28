@@ -495,9 +495,14 @@ function resolveRecallTarget(params, bridge, eventTranslator) {
   const cached = Number.isFinite(shortId) ? eventTranslator.getCachedMsg(shortId) : null;
   let peer = null;
   if (cached) {
-    peer = cached.group_id
-      ? { chatType: 2, peerUid: String(cached._peerUid || cached.group_id), guildId: "" }
-      : { chatType: cached._chatType || 1, peerUid: String(cached._peerUid || eventTranslator.getUidByUin(cached.user_id) || cached.user_id), guildId: "" };
+    if (cached._chatType === 3) {
+      // 频道消息需要 chatType=3 + guildId，缺一不可
+      peer = { chatType: 3, peerUid: String(cached._peerUid || ""), guildId: String(cached._guildId || "") };
+    } else {
+      peer = cached.group_id
+        ? { chatType: 2, peerUid: String(cached._peerUid || cached.group_id), guildId: "" }
+        : { chatType: cached._chatType || 1, peerUid: String(cached._peerUid || eventTranslator.getUidByUin(cached.user_id) || cached.user_id), guildId: "" };
+    }
   } else if (typeof bridge.session.getMsgMeta === "function") {
     const meta = bridge.session.getMsgMeta(msgId);
     if (meta) {
