@@ -61,17 +61,18 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 ## QQ 扩展动作
 
 OneBot 12 核心动作之外，QQ 专有能力以 `qq.` 前缀扩展。带前缀与不带前缀两种写法都接受（`qq.set_group_member_mute` ≡ `set_group_member_mute`）。
+参数非法（缺参、类型错误、非整数时长等）统一返回 `10003`；平台拒绝返回 `34000`；未实现的扩展动作明确报错，不返回成功空数据。
 
 | 动作 | 参数 | 说明 |
 | --- | --- | --- |
 | `qq.set_group_member_card` | `group_id`, `user_id`, `card` | 设置群名片 |
-| `qq.set_group_member_admin` | `group_id`, `user_id`, `enable` | 设置/取消管理员（`enable` 必须为布尔） |
-| `qq.set_group_member_mute` | `group_id`, `user_id`, `duration` | 单人禁言，秒；0 解除 |
-| `qq.set_group_whole_mute` | `group_id`, `duration` | 全员禁言；`duration > 0` 开启，0 关闭 |
-| `qq.kick_group_member` | `group_id`, `user_id`, `reject_add_request` | 踢人 |
+| `qq.set_group_member_admin` | `group_id`, `user_id`, `enable` | 设置/取消管理员；`enable` 必须为布尔，平台拒绝返回 `34000` |
+| `qq.set_group_member_mute` | `group_id`, `user_id`, `duration` | 单人禁言，秒；`duration` 必填且为非负整数（0 表示解除） |
+| `qq.set_group_whole_mute` | `group_id`, `duration` | 全员禁言；`duration` 必填且为非负整数，`> 0` 开启、0 关闭 |
+| `qq.kick_group_member` | `group_id`, `user_id`, `reject_add_request` | 踢人；`reject_add_request` 必须是布尔 |
 | `qq.send_nudge` | `user_id`, `group_id?`, `target_id?` | 戳一戳；带 `group_id` 走群戳，否则好友戳 |
-| `qq.get_group_msg_history` | `group_id`, `count` | 群历史消息，按 v12 消息段返回 |
-| `qq.send_like` | `user_id`, `times` | 点赞，`times` 默认 10 |
+| `qq.get_group_msg_history` | — | 暂不支持，返回 `10002`（v11 侧为空桩，不假装成功） |
+| `qq.send_like` | `user_id`, `times` | 点赞；`times` 为正整数（默认 10，上限 20），平台拒绝返回 `34000` |
 
 ## 事件
 

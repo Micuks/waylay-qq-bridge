@@ -582,21 +582,42 @@ describe("onebot12 qq extension actions", () => {
     assert.equal(kickCtx.calls[0].params.reject_add_request, true);
   });
 
-  it("validates extension parameters", async () => {
-    const admin = await handleAction({
-      action: "qq.set_group_member_admin",
-      params: { group_id: "555", user_id: "777", enable: "yes" },
-    }, createCtx());
-    assert.equal(admin.retcode, 10003);
+  it("rejects non-integer durations and non-boolean reject_add_request", async () => {
+    const cases = [
+      ["qq.set_group_member_mute", { group_id: "1", user_id: "2" }],
+      ["qq.set_group_member_mute", { group_id: "1", user_id: "2", duration: 0.5 }],
+      ["qq.set_group_member_mute", { group_id: "1", user_id: "2", duration: -1 }],
+      ["qq.set_group_whole_mute", { group_id: "1", duration: 0.5 }],
+      ["qq.kick_group_member", { group_id: "1", user_id: "2", reject_add_request: "false" }],
+      ["qq.set_group_member_admin", { group_id: "1", user_id: "2", enable: "yes" }],
+    ];
+    for (const [action, params] of cases) {
+      const ctx = createCtx();
+      const res = await handleAction({ action, params }, ctx);
+      assert.equal(res.retcode, 10003, `${action} ${JSON.stringify(params)}`);
+      assert.equal(ctx.calls.length, 0);
+    }
+    assert.equal((await handleAction({ action: "qq.nope", params: {} }, createCtx())).retcode, 10002);
+  });
 
-    const mute = await handleAction({
+  it("keeps explicit false and zero semantics", async () => {
+    const muteCtx = createCtx();
+    await handleAction({
       action: "qq.set_group_member_mute",
-      params: { group_id: "555", user_id: "777", duration: -1 },
-    }, createCtx());
-    assert.equal(mute.retcode, 10003);
+      params: { group_id: "1", user_id: "2", duration: 0 },
+    }, muteCtx);
+    assert.equal(muteCtx.calls[0].params.duration, 0);
 
-    const unknown = await handleAction({ action: "qq.nope", params: {} }, createCtx());
-    assert.equal(unknown.retcode, 10002);
+    const wholeCtx = createCtx();
+    await handleAction({ action: "qq.set_group_whole_mute", params: { group_id: "1", duration: 0 } }, wholeCtx);
+    assert.equal(wholeCtx.calls[0].params.enable, false);
+
+    const kickCtx = createCtx();
+    await handleAction({
+      action: "qq.kick_group_member",
+      params: { group_id: "1", user_id: "2", reject_add_request: false },
+    }, kickCtx);
+    assert.equal(kickCtx.calls[0].params.reject_add_request, false);
   });
 
   it("routes nudge to group or friend poke", async () => {
@@ -610,31 +631,50 @@ describe("onebot12 qq extension actions", () => {
     assert.equal(friendCtx.calls[0].name, "friend_poke");
   });
 
-  it("defaults send_like times and converts group history to v12 segments", async () => {
-    const likeCtx = createCtx();
-    await handleAction({ action: "qq.send_like", params: { user_id: "777" } }, likeCtx);
-    assert.equal(likeCtx.calls[0].params.times, 10);
+  it("surfaces platform rejection for admin and like", async () => {
+    const adminCtx = createAdapter()._ctx();
+    adminCtx.bridge.session = {
+      getGroupService: () => ({ setMemberRole: async () => ({ result: 1, errMsg: "denied" }) }),
+    };
+    const admin = await handleAction({
+      action: "qq.set_group_member_admin",
+      params: { group_id: "1", user_id: "2", enable: true },
+    }, adminCtx);
+    assert.equal(admin.retcode, 34000);
+    assert.match(admin.message, /denied/);
 
-    const historyCtx = createCtx({
-      callV11: async () => ({
-        messages: [{
-          message_id: 12,
-          time: 1700000000,
-          sender: { user_id: 777 },
-          group_id: 555,
-          message: [{ type: "text", data: { text: "old" } }],
-        }],
+    const likeCtx = createAdapter()._ctx();
+    likeCtx.bridge.session = {
+      getProfileService: () => ({ getUidByUin: async () => ({ uidInfo: new Map([["777", "u_777"]]) }) }),
+      getProfileLikeService: () => ({ setBuddyProfileLike: async () => { throw new Error("platform denied"); } }),
+    };
+    const like = await handleAction({ action: "qq.send_like", params: { user_id: "777" } }, likeCtx);
+    assert.equal(like.retcode, 34000);
+    assert.match(like.message, /platform denied/);
+  });
+
+  it("defaults send_like times to 10 and caps at 20", async () => {
+    const captured = [];
+    const ctx = createAdapter()._ctx();
+    ctx.bridge.session = {
+      getProfileService: () => ({ getUidByUin: async () => ({ uidInfo: new Map([["777", "u_777"]]) }) }),
+      getProfileLikeService: () => ({
+        setBuddyProfileLike: async (args) => { captured.push(args.doLikeCount); return { result: 0 }; },
       }),
-    });
-    const res = await handleAction({
-      action: "qq.get_group_msg_history",
-      params: { group_id: "555", count: 5 },
-    }, historyCtx);
+    };
 
-    assert.equal(res.data[0].message_id, "12");
-    assert.equal(res.data[0].group_id, "555");
-    assert.deepEqual(res.data[0].message, [{ type: "text", data: { text: "old" } }]);
-    assert.equal(res.data[0].alt_message, "old");
+    assert.equal((await handleAction({ action: "qq.send_like", params: { user_id: "777" } }, ctx)).status, "ok");
+    assert.equal((await handleAction({ action: "qq.send_like", params: { user_id: "777", times: 99 } }, ctx)).status, "ok");
+    assert.deepEqual(captured, [10, 20]);
 
+    const bad = await handleAction({ action: "qq.send_like", params: { user_id: "777", times: 0 } }, ctx);
+    assert.equal(bad.retcode, 10003);
+  });
+
+  it("reports unsupported group history instead of ok []", async () => {
+    const res = await handleAction({ action: "qq.get_group_msg_history", params: { group_id: "555" } }, createCtx());
+    assert.equal(res.status, "failed");
+    assert.equal(res.retcode, 10002);
+    assert.match(res.message, /暂不支持/);
   });
 });

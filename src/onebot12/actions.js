@@ -5,8 +5,6 @@ const { resolveRecallTarget } = require("../onebot/actions");
 const {
   SegmentError,
   v12MessageToV11,
-  v11MessageToV12,
-  altMessage,
 } = require("./message");
 const { v12VersionInfo, selfOf } = require("./events");
 const { RTC, ApiError } = require("./errors");
@@ -230,45 +228,62 @@ actions["qq.set_group_member_admin"] = async (params, ctx) => {
   const userId = requireId(params, "user_id");
   const enable = params?.enable;
   if (typeof enable !== "boolean") throw new ApiError(RTC.BAD_PARAM, "enable 必须是布尔值");
-  await ctx.callV11("set_group_admin", { group_id: groupId, user_id: userId, enable });
-  return null;
+
+  // 直接走内核调用并检查 result：v11 handler 会忽略平台返回的失败结果
+  return runAction(ctx.adapter, async (p, bridge) => {
+    let result;
+    try {
+      result = await bridge.session.getGroupService().setMemberRole(String(groupId), String(userId), enable ? 3 : 2);
+    } catch (e) {
+      throw new ApiError(RTC.PLATFORM, e?.message || "设置管理员被平台拒绝");
+    }
+    if (result && typeof result === "object" && result.result !== undefined && Number(result.result) !== 0) {
+      throw new ApiError(RTC.PLATFORM, result.errMsg || "设置管理员被平台拒绝");
+    }
+    return null;
+  }, {});
 };
 
 actions["qq.set_group_member_mute"] = async (params, ctx) => {
   const groupId = requireId(params, "group_id");
   const userId = requireId(params, "user_id");
-  const duration = Number(params?.duration ?? 0);
-  if (!Number.isFinite(duration) || duration < 0) {
+  // 缺省 0 会被内核当成解禁，必须要求显式传非负整数（0 表示解除）
+  const duration = params?.duration;
+  if (duration === undefined || duration === null) {
+    throw new ApiError(RTC.BAD_PARAM, "缺少参数 duration");
+  }
+  if (!Number.isInteger(duration) || duration < 0) {
     throw new ApiError(RTC.BAD_PARAM, "duration 必须是非负整数（秒）");
   }
-  await ctx.callV11("set_group_ban", {
-    group_id: groupId,
-    user_id: userId,
-    duration: Math.floor(duration),
-  });
+  await ctx.callV11("set_group_ban", { group_id: groupId, user_id: userId, duration });
   return null;
 };
 
 actions["qq.set_group_whole_mute"] = async (params, ctx) => {
   const groupId = requireId(params, "group_id");
-  const duration = Number(params?.duration ?? 0);
-  if (!Number.isFinite(duration) || duration < 0) {
+  const duration = params?.duration;
+  if (duration === undefined || duration === null) {
+    throw new ApiError(RTC.BAD_PARAM, "缺少参数 duration");
+  }
+  if (!Number.isInteger(duration) || duration < 0) {
     throw new ApiError(RTC.BAD_PARAM, "duration 必须是非负整数（秒）");
   }
-  await ctx.callV11("set_group_whole_ban", {
-    group_id: groupId,
-    enable: Math.floor(duration) > 0,
-  });
+  await ctx.callV11("set_group_whole_ban", { group_id: groupId, enable: duration > 0 });
   return null;
 };
 
 actions["qq.kick_group_member"] = async (params, ctx) => {
   const groupId = requireId(params, "group_id");
   const userId = requireId(params, "user_id");
+  const reject = params?.reject_add_request;
+  // 字符串 "false" 会被 Boolean() 当成 true，必须要求真正的布尔值
+  if (reject !== undefined && typeof reject !== "boolean") {
+    throw new ApiError(RTC.BAD_PARAM, "reject_add_request 必须是布尔值");
+  }
   await ctx.callV11("set_group_kick", {
     group_id: groupId,
     user_id: userId,
-    reject_add_request: Boolean(params?.reject_add_request),
+    reject_add_request: reject === true,
   });
   return null;
 };
@@ -285,30 +300,46 @@ actions["qq.send_nudge"] = async (params, ctx) => {
   return null;
 };
 
-actions["qq.get_group_msg_history"] = async (params, ctx) => {
-  const groupId = requireId(params, "group_id");
-  const history = await ctx.callV11("get_group_msg_history", {
-    group_id: groupId,
-    count: Number(params?.count) || 20,
-  });
-  const messages = Array.isArray(history?.messages) ? history.messages : [];
-  return messages.map((m) => {
-    const message = v11MessageToV12(m.message);
-    return {
-      message_id: str(m.message_id),
-      time: Number(m.time) || 0,
-      message,
-      alt_message: altMessage(message),
-      user_id: str(m.sender?.user_id || m.user_id || ""),
-      ...(m.group_id ? { group_id: str(m.group_id) } : {}),
-    };
-  });
+actions["qq.get_group_msg_history"] = async () => {
+  // v11 侧只是固定返回空数组的桩，v12 不假装成功
+  throw new ApiError(RTC.UNSUPPORTED_ACTION, "qq.get_group_msg_history 暂不支持");
 };
 
 actions["qq.send_like"] = async (params, ctx) => {
   const userId = requireId(params, "user_id");
-  await ctx.callV11("send_like", { user_id: userId, times: Number(params?.times) || 10 });
-  return null;
+  const times = params?.times === undefined ? 10 : params.times;
+  if (!Number.isInteger(times) || times < 1) {
+    throw new ApiError(RTC.BAD_PARAM, "times 必须是正整数");
+  }
+
+  // v11 handler 会吞掉平台错误，这里直接调用并检查结果
+  return runAction(ctx.adapter, async (p, bridge, eventTranslator) => {
+    let uid = eventTranslator.getUidByUin(userId);
+    if (!uid) {
+      try {
+        const r = await bridge.session.getProfileService().getUidByUin("FriendsServiceImpl", [userId]);
+        uid = r?.uidInfo?.get(userId);
+        if (uid) eventTranslator.recordUinUid(userId, uid);
+      } catch {}
+    }
+    if (!uid) throw new ApiError(RTC.LOGIC, `无法解析用户 UID: ${userId}`);
+
+    let result;
+    try {
+      result = await bridge.session.getProfileLikeService().setBuddyProfileLike({
+        friendUid: uid,
+        sourceId: 71,
+        doLikeCount: Math.min(times, 20),
+        doLikeTollCount: 0,
+      });
+    } catch (e) {
+      throw new ApiError(RTC.PLATFORM, e?.message || "点赞被平台拒绝");
+    }
+    if (result && typeof result === "object" && result.result !== undefined && Number(result.result) !== 0) {
+      throw new ApiError(RTC.PLATFORM, result.errMsg || "点赞被平台拒绝");
+    }
+    return null;
+  }, {});
 };
 
 // ---------------------------------------------------------------- dispatch
