@@ -319,7 +319,28 @@ handlers.send_private_msg = async (params, bridge, eventTranslator) => {
   return await sendMessage(peer, params.message, bridge, eventTranslator);
 };
 
+// Sends to one peer are serialized: waitForSendMsg matches by chatType:peerUid, so two
+// concurrent sends (v11 + v12 adapters, or two calls in one adapter) could otherwise
+// consume each other's onAddSendMsg and return the wrong msgId.
+const _peerSendChains = new Map();
+
+function serializePeerSend(key, task) {
+  const previous = _peerSendChains.get(key) || Promise.resolve();
+  const run = previous.then(task, task);
+  const tail = run.then(() => {}, () => {});
+  _peerSendChains.set(key, tail);
+  tail.then(() => {
+    if (_peerSendChains.get(key) === tail) _peerSendChains.delete(key);
+  });
+  return run;
+}
+
 async function sendMessage(peer, message, bridge, eventTranslator) {
+  const key = `${peer.chatType}:${peer.peerUid}`;
+  return serializePeerSend(key, () => _sendMessage(peer, message, bridge, eventTranslator));
+}
+
+async function _sendMessage(peer, message, bridge, eventTranslator) {
   if (!bridge.session) throw new Error("Session not ready");
 
   // Build UID+name resolver for @ mentions (async pre-resolve, then sync pass to converter)
@@ -462,7 +483,7 @@ async function sendMessage(peer, message, bridge, eventTranslator) {
   }
 }
 
-handlers.delete_msg = async (params, bridge, eventTranslator) => {
+function resolveRecallTarget(params, bridge, eventTranslator) {
   if (!bridge.session) return null;
   const rawId = params.message_id;
   const shortId = Number(rawId);
@@ -485,9 +506,14 @@ handlers.delete_msg = async (params, bridge, eventTranslator) => {
         : { chatType: meta.chatType || 1, peerUid: String(meta.peerUid || meta.peerUin || ""), guildId: "" };
     }
   }
-  if (peer && peer.peerUid) {
+  return peer?.peerUid ? { peer, msgId } : null;
+}
+
+handlers.delete_msg = async (params, bridge, eventTranslator) => {
+  const target = resolveRecallTarget(params, bridge, eventTranslator);
+  if (target) {
     try {
-      await bridge.session.getMsgService().recallMsg(peer, [msgId]);
+      await bridge.session.getMsgService().recallMsg(target.peer, [target.msgId]);
     } catch (e) {
       console.error("[onebot-actions] delete_msg error:", e.message);
     }
@@ -748,66 +774,53 @@ handlers.get_forward_msg = async (params, bridge) => {
 
 handlers.set_group_ban = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().setMemberShutUp(
-      String(params.group_id), [{ uid: String(params.user_id), timeStamp: params.duration || 0 }]
-    );
-  } catch {}
+  // 必须 await：内核拒绝时既不能静默返回成功，也不能留下未处理的 Promise rejection
+  await bridge.session.getGroupService().setMemberShutUp(
+    String(params.group_id), [{ uid: String(params.user_id), timeStamp: params.duration || 0 }]
+  );
   return null;
 };
 
 handlers.set_group_whole_ban = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().setGroupShutUp(String(params.group_id), params.enable !== false);
-  } catch {}
+  await bridge.session.getGroupService().setGroupShutUp(String(params.group_id), params.enable !== false);
   return null;
 };
 
 handlers.set_group_kick = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().kickMember(
-      String(params.group_id), [String(params.user_id)], params.reject_add_request || false
-    );
-  } catch {}
+  await bridge.session.getGroupService().kickMember(
+    String(params.group_id), [String(params.user_id)], params.reject_add_request || false
+  );
   return null;
 };
 
 
 handlers.set_group_admin = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().setMemberRole(
-      String(params.group_id), String(params.user_id), params.enable ? 3 : 2
-    );
-  } catch {}
+  await bridge.session.getGroupService().setMemberRole(
+    String(params.group_id), String(params.user_id), params.enable ? 3 : 2
+  );
   return null;
 };
 
 handlers.set_group_card = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().modifyMemberCardName(
-      String(params.group_id), String(params.user_id), params.card || ""
-    );
-  } catch {}
+  await bridge.session.getGroupService().modifyMemberCardName(
+    String(params.group_id), String(params.user_id), params.card || ""
+  );
   return null;
 };
 
 handlers.set_group_name = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().modifyGroupName(String(params.group_id), params.group_name || "");
-  } catch {}
+  await bridge.session.getGroupService().modifyGroupName(String(params.group_id), params.group_name || "");
   return null;
 };
 
 handlers.set_group_leave = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().quitGroup(String(params.group_id));
-  } catch {}
+  await bridge.session.getGroupService().quitGroup(String(params.group_id));
   return null;
 };
 
@@ -1407,4 +1420,4 @@ handlers.friend_poke = async (params, bridge, eventTranslator) => {
   return null;
 };
 
-module.exports = { handlers };
+module.exports = { handlers, sendMessage, resolveRecallTarget };

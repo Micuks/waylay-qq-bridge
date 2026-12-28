@@ -41,6 +41,11 @@ function setFileProxyBase(base) {
   _fileProxyBase = base;
 }
 
+/** Current media proxy base URL ("" when unset). */
+function getFileProxyBase() {
+  return _fileProxyBase;
+}
+
 /** Register an image file path in the cache */
 function registerImageFile(key, filePath) {
   _imageFileCache.set(key, filePath);
@@ -749,4 +754,4 @@ function segmentsToRawMessage(segments) {
     .join("");
 }
 
-module.exports = { ntToOneBot, oneBotToNt, segmentsToRawMessage, downloadFile, resolveMediaFile, resolveImageFile, setFileProxyBase, getImageFilePath, registerImageFile };
+module.exports = { ntToOneBot, oneBotToNt, segmentsToRawMessage, downloadFile, resolveMediaFile, resolveImageFile, setFileProxyBase, getFileProxyBase, getImageFilePath, registerImageFile };

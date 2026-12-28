@@ -11,8 +11,11 @@ const DEFAULT_MAX_MSG_ID_MAP = 10000;
  * Returns an array of OB11 event objects (can be 0 or more per kernel event).
  */
 class EventTranslator {
-  constructor(bridge, lastMessageId = 0, { maxMsgIdMap = DEFAULT_MAX_MSG_ID_MAP } = {}) {
+  constructor(bridge, lastMessageId = 0, { maxMsgIdMap = DEFAULT_MAX_MSG_ID_MAP, triggerDownloads = true } = {}) {
     this.bridge = bridge;
+    // Only one translator should ask NTQQ to download media for a given message.
+    // When several adapters consume the same kernel event, the extra ones pass false.
+    this._triggerDownloads = triggerDownloads !== false;
     // msgId -> short id (int32) for OneBot compatibility
     this._msgIdCounter = lastMessageId;
     this._maxMsgIdMap = Number.isInteger(maxMsgIdMap) && maxMsgIdMap > 0
@@ -417,7 +420,7 @@ class EventTranslator {
 
   /** Request NTQQ to download images from a received message */
   _triggerImageDownloads(msg) {
-    if (!this.bridge.session) return;
+    if (!this._triggerDownloads || !this.bridge.session) return;
     const msgService = this.bridge.session.getMsgService();
     for (const el of msg.elements || []) {
       if (!el.picElement || !el.picElement.md5HexStr) continue;

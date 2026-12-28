@@ -54,6 +54,13 @@ function parseConfig(argv = process.argv, env = process.env) {
     musicSignUrl: env.MUSIC_SIGN_URL || "",
     musicSignToken: env.MUSIC_SIGN_TOKEN || "",
 
+    // OneBot v12 config
+    onebot12WsPort: parseInt(env.ONEBOT12_WS_PORT || "0"),
+    onebot12WsHost: env.ONEBOT12_WS_HOST || env.ONEBOT_WS_HOST || "0.0.0.0",
+    onebot12WsReverseUrls: parseJsonArray(env.ONEBOT12_WS_REVERSE_URLS || ""),
+    onebot12Token: env.ONEBOT12_TOKEN || "",
+    onebot12HeartbeatIntervalMs: parseNonNegativeInt(env.ONEBOT12_HEARTBEAT_INTERVAL_MS, 30000),
+
     // Milky protocol config
     milkyPort: parseInt(env.MILKY_HTTP_PORT || "0"),
     milkyHost: env.MILKY_HOST || "0.0.0.0",
@@ -78,6 +85,15 @@ function parseConfig(argv = process.argv, env = process.env) {
     if (arg.startsWith("--onebot-token=")) config.onebotToken = arg.split("=")[1];
     if (arg.startsWith("--music-sign-url=")) config.musicSignUrl = arg.split("=").slice(1).join("=");
     if (arg.startsWith("--music-sign-token=")) config.musicSignToken = arg.split("=").slice(1).join("=");
+    if (arg.startsWith("--onebot12-ws-port=")) config.onebot12WsPort = parseInt(arg.split("=")[1]);
+    if (arg.startsWith("--onebot12-ws-host=")) config.onebot12WsHost = arg.split("=")[1];
+    if (arg.startsWith("--onebot12-ws-reverse=")) {
+      config.onebot12WsReverseUrls = parseJsonArray(arg.split("=").slice(1).join("="));
+    }
+    if (arg.startsWith("--onebot12-token=")) {
+      // token 里可能含 '='（如 base64 尾部填充），不能按第一个 '=' 截断
+      config.onebot12Token = arg.split("=").slice(1).join("=");
+    }
     if (arg.startsWith("--milky-port=")) config.milkyPort = parseInt(arg.split("=")[1]);
     if (arg.startsWith("--milky-token=")) config.milkyToken = arg.split("=")[1];
     if (arg.startsWith("--milky-webhook=")) {
@@ -132,6 +148,24 @@ async function start(boot) {
     bridge.setOneBotAdapter(onebotAdapter);
   }
 
+  // OneBot v12 adapter
+  const hasOneBot12 = config.onebot12WsPort || config.onebot12WsReverseUrls.length;
+  let onebot12Adapter = null;
+  if (hasOneBot12) {
+    const { OneBot12Adapter } = require("./onebot12/adapter");
+    onebot12Adapter = new OneBot12Adapter(
+      {
+        wsPort: config.onebot12WsPort,
+        wsHost: config.onebot12WsHost,
+        wsReverseUrls: config.onebot12WsReverseUrls,
+        token: config.onebot12Token,
+        heartbeatIntervalMs: config.onebot12HeartbeatIntervalMs,
+      },
+      bridge
+    );
+    bridge.setOneBot12Adapter(onebot12Adapter);
+  }
+
   // Milky protocol adapter
   let milkyAdapter = null;
   if (config.milkyPort) {
@@ -150,6 +184,7 @@ async function start(boot) {
   // Start servers
   await server.start();
   if (onebotAdapter) await onebotAdapter.start();
+  if (onebot12Adapter) await onebot12Adapter.start();
   if (milkyAdapter) await milkyAdapter.start();
 
   // Then initialize NTQQ
