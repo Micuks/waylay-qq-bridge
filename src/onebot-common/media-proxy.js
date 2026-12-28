@@ -3,37 +3,22 @@
 const fs = require("fs");
 const path = require("path");
 
-const MIME_BY_EXT = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  gif: "image/gif",
-  webp: "image/webp",
-  bmp: "image/bmp",
+const MIME = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png",
+  gif: "image/gif", webp: "image/webp", bmp: "image/bmp",
 };
 
 /**
- * `/file/<key>` 媒体代理（OneBot v11 / v12 共用）。
- *
- * 两个适配器原来各有一份同样的实现：按 key 找本地缓存文件，短暂等待 NTQQ 下载完成，
- * 然后按扩展名回 MIME。这里合并成一份，行为保持不变。
- *
- * options:
- *   getFilePath(key) -> string | null
- *   prefixLen        -> req.url 里 "/file/" 的长度（默认 6）
- *   waitAttempts / waitMs -> 等待下载的轮询次数与间隔
+ * `/file/<key>` 媒体代理（v11 / v12 共用）。
+ * stripQuery 保留两个版本各自原有的查询串处理：v11 不剥离，v12 先剥离。
  */
 async function serveMediaFile(req, res, options = {}) {
-  const {
-    getFilePath,
-    prefixLen = 6,
-    waitAttempts = 20,
-    waitMs = 500,
-  } = options;
+  const { getFilePath, prefixLen = 6, stripQuery = true, waitAttempts = 20, waitMs = 500 } = options;
 
   let key;
   try {
-    key = decodeURIComponent(req.url.slice(prefixLen).split("?")[0]);
+    const raw = req.url.slice(prefixLen);
+    key = decodeURIComponent(stripQuery ? raw.split("?")[0] : raw);
   } catch {
     res.writeHead(400);
     return res.end("Bad file path");
@@ -57,7 +42,7 @@ async function serveMediaFile(req, res, options = {}) {
     const buf = fs.readFileSync(filePath);
     const ext = path.extname(filePath).slice(1).toLowerCase();
     res.writeHead(200, {
-      "Content-Type": MIME_BY_EXT[ext] || "application/octet-stream",
+      "Content-Type": MIME[ext] || "application/octet-stream",
       "Content-Length": buf.length,
     });
     res.end(buf);
@@ -67,4 +52,4 @@ async function serveMediaFile(req, res, options = {}) {
   }
 }
 
-module.exports = { serveMediaFile, MIME_BY_EXT };
+module.exports = { serveMediaFile };

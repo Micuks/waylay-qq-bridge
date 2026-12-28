@@ -10,7 +10,7 @@ const { setFileProxyBase, getFileProxyBase, getImageFilePath } = require("../one
 const { handlers: v11Handlers } = require("../onebot/actions");
 const { handleAction } = require("./actions");
 const { v11EventToV12, statusUpdateEvent, v12VersionInfo } = require("./events");
-const { ReverseWsManager, ClientHub, serveMediaFile } = require("../onebot-common");
+const { ReverseWsManager, serveMediaFile } = require("../onebot-common");
 
 const DEFAULT_HEARTBEAT_MS = 30000;
 
@@ -47,14 +47,13 @@ class OneBot12Adapter {
     });
     this.memberPreload = new GroupMemberPreload(this, "preload12_");
 
-    this.forwardClients = new ClientHub();
+    this.forwardClients = new Set();
     this._reverseNoProtocol = new Set(); // 已确认不协商子协议的应用端 URL
     this.reverse = new ReverseWsManager({
       getIdentity: () => ({ online: this.isOnline(), selfId: this.selfId }),
       getUrls: () => this.config.wsReverseUrls || [],
       buildHandshake: (selfId, url) => this._reverseHandshake(selfId, !this._reverseNoProtocol.has(url)),
       createSocket: (url, handshake) => new WebSocket(url, handshake.protocols, handshake.options),
-      connectUrl: (url) => this._connectReverseWS(url),
       onOpen: (ws) => this._sendConnect(ws),
       onMessage: (ws, raw) => this._handleSocketMessage(ws, raw),
       onError: (ws, url, e) => {
@@ -85,8 +84,8 @@ class OneBot12Adapter {
     return this.reverse.clients;
   }
 
-  get reverseClientSelfIds() {
-    return this.reverse.clientSelfIds;
+  get reverseConnecting() {
+    return this.reverse.connecting;
   }
 
   // ---- identity ----
@@ -122,7 +121,7 @@ class OneBot12Adapter {
     claimProxyBase(this.config, this.bridge);
 
     if (this.config.wsPort) await this._startForwardWS();
-    this.reverse.start();
+    this._startReverseWS();
 
     this._heartbeatTimer = setInterval(() => this._sendHeartbeat(), this._heartbeatIntervalMs);
     this._heartbeatTimer.unref?.();
@@ -137,7 +136,10 @@ class OneBot12Adapter {
     }
     this.memberPreload.reset();
     this.reverse.stop();
-    this.forwardClients.closeAll();
+    for (const ws of this.forwardClients) {
+      try { ws.close(); } catch {}
+    }
+    this.forwardClients.clear();
 
     if (this.wss) {
       await new Promise((resolve) => this.wss.close(() => resolve()));
@@ -161,7 +163,7 @@ class OneBot12Adapter {
 
   /** Called by the bridge after a successful login. */
   notifyLogin() {
-    this.reverse.start();
+    this._startReverseWS();
     this._broadcast(statusUpdateEvent(this.selfId, this.isOnline()));
     this.memberPreload.schedule();
   }
@@ -178,7 +180,8 @@ class OneBot12Adapter {
 
   /** Serve cached media by key (md5.ext), waiting briefly for the NTQQ download. */
   async _serveFile(req, res) {
-    return serveMediaFile(req, res, { getFilePath: getImageFilePath });
+    // v12 保持原有行为：先去掉查询串再取 key
+    return serveMediaFile(req, res, { getFilePath: getImageFilePath, stripQuery: true });
   }
 
   _httpHandler(req, res) {
@@ -249,9 +252,9 @@ class OneBot12Adapter {
 
   // ---- Reverse WebSocket ----
 
-  /** 兼容入口：保留原有方法名，实际连接交给共用管理器 */
-  _connectReverseWS(url) {
-    return this.reverse.connect(url);
+  /** 反向连接入口：生命周期由共用管理器负责，握手头由本适配器提供 */
+  _startReverseWS() {
+    return this.reverse.start();
   }
 
   /** 反向 WS 握手头：OneBot 12 要求 Sec-WebSocket-Protocol: <onebot_version>.<impl> */
@@ -321,7 +324,7 @@ class OneBot12Adapter {
 
   _broadcast(event) {
     const payload = JSON.stringify(event, mapReplacer);
-    this.forwardClients.broadcast(payload);
+    for (const ws of this.forwardClients) sendWebSocket(ws, payload);
     for (const ws of this.reverse.clients.values()) sendWebSocket(ws, payload);
   }
 

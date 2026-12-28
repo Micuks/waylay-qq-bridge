@@ -8,7 +8,7 @@ const { runAction, GroupMemberPreload } = require("../adapter-session");
 const { EventTranslator } = require("./events");
 const { setFileProxyBase, getImageFilePath } = require("./message");
 const { VERSION } = require("../version");
-const { ReverseWsManager, ClientHub, serveMediaFile } = require("../onebot-common");
+const { ReverseWsManager, serveMediaFile } = require("../onebot-common");
 
 /**
  * OneBot v11 adapter.
@@ -30,7 +30,7 @@ class OneBotAdapter {
     // Forward WS server
     this.httpServer = null;
     this.wss = null;
-    this.forwardClients = new ClientHub();
+    this.forwardClients = new Set();
 
     // Reverse WS connections（与 v12 共用的连接管理器）
     this.reverse = new ReverseWsManager({
@@ -45,7 +45,6 @@ class OneBotAdapter {
         return { headers };
       },
       createSocket: (url, handshake) => new WebSocket(url, { headers: handshake.headers }),
-      connectUrl: (url) => this._connectReverseWS(url),
       onOpen: (ws) => this._sendLifecycle(ws),
       onMessage: (ws, raw) => this._handleMessage(ws, raw),
       reconnectDelayMs: config?.wsReverseReconnectMs,
@@ -61,8 +60,8 @@ class OneBotAdapter {
     return this.reverse.clients;
   }
 
-  get reverseClientSelfIds() {
-    return this.reverse.clientSelfIds;
+  get reverseConnecting() {
+    return this.reverse.connecting;
   }
 
   async start() {
@@ -77,7 +76,7 @@ class OneBotAdapter {
     }
 
     // Start reverse WS if the QQ session is already online; otherwise notifyLogin() will connect
-    this.reverse.start();
+    this._startReverseWS();
 
     // Start heartbeat
     this._heartbeatTimer = setInterval(() => this._sendHeartbeat(), 30000);
@@ -141,14 +140,15 @@ class OneBotAdapter {
 
   /** Serve a cached image file by key (md5.ext), waiting for NTQQ download if needed */
   async _serveFile(req, res) {
-    return serveMediaFile(req, res, { getFilePath: getImageFilePath });
+    // v11 保持原有行为：查询串参与 key 计算
+    return serveMediaFile(req, res, { getFilePath: getImageFilePath, stripQuery: false });
   }
 
   // ---- Reverse WebSocket Client ----
 
-  /** 兼容入口：保留原有方法名，实际连接交给共用管理器 */
-  _connectReverseWS(url) {
-    return this.reverse.connect(url);
+  /** 反向连接入口：生命周期由共用管理器负责，握手头由本适配器提供 */
+  _startReverseWS() {
+    return this.reverse.start();
   }
 
   _getReverseIdentity() {
@@ -217,7 +217,7 @@ class OneBotAdapter {
 
   _broadcast(event) {
     const payload = JSON.stringify(event, mapReplacer);
-    this.forwardClients.broadcast(payload);
+    for (const ws of this.forwardClients) sendWebSocket(ws, payload);
     for (const ws of this.reverse.clients.values()) sendWebSocket(ws, payload);
   }
 
@@ -254,7 +254,7 @@ class OneBotAdapter {
 
   /** Re-send lifecycle to all connections and start reverse WS (called after login success) */
   notifyLogin() {
-    this.reverse.start();
+    this._startReverseWS();
     const event = {
       time: Math.floor(Date.now() / 1000),
       self_id: Number(this.bridge.eventUin ?? this.bridge.selfInfo?.uin) || 0,
@@ -281,7 +281,10 @@ class OneBotAdapter {
       this._heartbeatTimer = null;
     }
     this.memberPreload.reset();
-    this.forwardClients.closeAll();
+    for (const ws of this.forwardClients) {
+      try { ws.close(); } catch {}
+    }
+    this.forwardClients.clear();
     if (this.wss) {
       await new Promise((resolve) => this.wss.close(() => resolve()));
       this.wss = null;
