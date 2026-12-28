@@ -235,7 +235,7 @@ environment:
 | `ONEBOT_WS_HOST` | `0.0.0.0` | OneBot v11 listen address |
 | `ONEBOT_WS_REVERSE_URLS` | `[]` | JSON array of reverse WS URLs |
 | `ONEBOT_TOKEN` | — | Access token for OneBot v11 auth |
-| `ONEBOT12_WS_PORT` | `0` | OneBot v12 forward WS port (0 = disabled, HTTP API shares the port) |
+| `ONEBOT12_WS_PORT` | `0` | OneBot v12 forward WS port (0 = disabled) |
 | `ONEBOT12_WS_HOST` | `ONEBOT_WS_HOST` / `0.0.0.0` | OneBot v12 listen address |
 | `ONEBOT12_WS_REVERSE_URLS` | `[]` | OneBot v12 reverse WS URL list (JSON array) |
 | `ONEBOT12_TOKEN` | — | Access token for OneBot v12 auth |

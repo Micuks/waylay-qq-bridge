@@ -769,66 +769,53 @@ handlers.get_forward_msg = async (params, bridge) => {
 
 handlers.set_group_ban = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().setMemberShutUp(
-      String(params.group_id), [{ uid: String(params.user_id), timeStamp: params.duration || 0 }]
-    );
-  } catch {}
+  // 必须 await：内核拒绝时既不能静默返回成功，也不能留下未处理的 Promise rejection
+  await bridge.session.getGroupService().setMemberShutUp(
+    String(params.group_id), [{ uid: String(params.user_id), timeStamp: params.duration || 0 }]
+  );
   return null;
 };
 
 handlers.set_group_whole_ban = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().setGroupShutUp(String(params.group_id), params.enable !== false);
-  } catch {}
+  await bridge.session.getGroupService().setGroupShutUp(String(params.group_id), params.enable !== false);
   return null;
 };
 
 handlers.set_group_kick = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().kickMember(
-      String(params.group_id), [String(params.user_id)], params.reject_add_request || false
-    );
-  } catch {}
+  await bridge.session.getGroupService().kickMember(
+    String(params.group_id), [String(params.user_id)], params.reject_add_request || false
+  );
   return null;
 };
 
 
 handlers.set_group_admin = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().setMemberRole(
-      String(params.group_id), String(params.user_id), params.enable ? 3 : 2
-    );
-  } catch {}
+  await bridge.session.getGroupService().setMemberRole(
+    String(params.group_id), String(params.user_id), params.enable ? 3 : 2
+  );
   return null;
 };
 
 handlers.set_group_card = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().modifyMemberCardName(
-      String(params.group_id), String(params.user_id), params.card || ""
-    );
-  } catch {}
+  await bridge.session.getGroupService().modifyMemberCardName(
+    String(params.group_id), String(params.user_id), params.card || ""
+  );
   return null;
 };
 
 handlers.set_group_name = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().modifyGroupName(String(params.group_id), params.group_name || "");
-  } catch {}
+  await bridge.session.getGroupService().modifyGroupName(String(params.group_id), params.group_name || "");
   return null;
 };
 
 handlers.set_group_leave = async (params, bridge) => {
   if (!bridge.session) return null;
-  try {
-    bridge.session.getGroupService().quitGroup(String(params.group_id));
-  } catch {}
+  await bridge.session.getGroupService().quitGroup(String(params.group_id));
   return null;
 };
 

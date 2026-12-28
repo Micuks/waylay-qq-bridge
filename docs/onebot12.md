@@ -19,9 +19,9 @@ node src/index.js --mode=protocol
 ```
 
 - 正向 WebSocket：`ws://host:3002/`（同端口提供 `/file/` 媒体代理）
-- 反向 WebSocket：Waylay 主动连接应用端，带 `X-Self-ID`、`X-Client-Role: Universal`、`Authorization: Bearer <token>`
+- 反向 WebSocket：Waylay 主动连接应用端，带 `X-Self-ID`、`X-Client-Role: Universal`、`Sec-WebSocket-Protocol: 12.waylay`、`Authorization: Bearer <token>`；应用端不回显 `12.waylay` 子协议时会退化为普通握手重连并打印告警
 
-鉴权：`Authorization: Bearer <token>`，或 `?access_token=<token>`（与 v12 规范一致，失败返回 HTTP 401）。
+鉴权：`Authorization: Bearer <token>`，或 `?access_token=<token>`（与 v12 规范一致）。正向 WS 在握手阶段直接返回 HTTP 401，不会先建立连接再关闭。
 
 ## 环境变量
 
@@ -54,9 +54,9 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 | `get_group_member_info` | `group_id`, `user_id`, `no_cache` | 群成员信息 |
 | `get_group_member_list` | `group_id` | 群成员列表 |
 | `set_group_name` | `group_id`, `group_name` | 设置群名 |
-| `leave_group` | `group_id`, `is_dismiss` | 退群 / 解散 |
+| `leave_group` | `group_id` | 退群；`is_dismiss=true` 返回 `10004`（内核无解散群能力，暂不支持） |
 | `send_message` | `detail_type`, `group_id`/`user_id`, `message` | `detail_type` 支持 `group`、`private` |
-| `delete_message` | `message_id` | 撤回 |
+| `delete_message` | `message_id` | 撤回；消息不在缓存且非原始 msgId 时返回 `35000` |
 
 ## 事件
 
@@ -94,6 +94,10 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 - `meta.heartbeat`：按 `ONEBOT12_HEARTBEAT_INTERVAL_MS` 推送
 - `meta.status_update`：连接建立时与登录完成后推送 `{ good, bots: [{ self, online }] }`
 
+## 动作请求的 `self`
+
+单账号连接下 `self` 可以缺省；一旦指定，必须是当前登录账号。`self.platform` 非 `qq` 或 `self.user_id` 与当前账号不一致时返回 `10102 Unknown Self`，不会用当前账号代替发送。元动作（`get_version` / `get_status`）忽略 `self`。
+
 ## 消息段
 
 | v12 消息段 | 收 | 发 | 说明 |
@@ -105,17 +109,17 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 | `voice` | ✅ | ✅ | `data.file_id` |
 | `audio` | — | ✅ | 按语音发送 |
 | `video` | ✅ | ✅ | `data.file_id` |
-| `file` | ✅ | ✅ | `data.file_id`，扩展 `qq.file`（文件名） |
+| `file` | ✅ | ✅ | `data.file_id` 优先给可解析的路径 / URL（`fileUuid` 无法回发），扩展 `qq.file`（文件名） |
 | `reply` | ✅ | ✅ | `data.message_id` |
 | `location` | — | — | 暂不支持（返回 10005） |
 | `qq.face` | ✅ | ✅ | `data.id` |
-| `qq.mface` | ✅ | ✅ | `data.id` / `summary` / `qq.url` / `key` |
+| `qq.mface` | ✅ | ❌ | 接收可解析；发送返回 `10005`（v11 发送管线无法构造） |
 | `qq.dice` / `qq.rps` | ✅ | ✅ | `data.result` |
 | `qq.light_app` | ✅ | ✅ | `data.json_payload`（JSON 卡片） |
-| `qq.markdown` | ✅ | ✅ | `data.content` |
-| `qq.node` | ✅ | ⚠️ | 仅支持按 `message_id` 转发，自定义节点数组返回 10007 |
+| `qq.markdown` | ✅ | ❌ | 接收可解析；发送返回 `10005` |
+| `qq.node` | ✅ | ❌ | 接收可解析；发送返回 `10005`（转发请走后续独立能力） |
 | `qq.music` | — | ✅ | 需配置 `MUSIC_SIGN_URL` |
-| `qq.shake` | ✅ | ✅ | 戳一戳 |
+| `qq.shake` | ✅ | ❌ | 接收可解析；发送返回 `10005` |
 
 `message` 字段可以是消息段数组、单个消息段，或纯字符串（按单个 `text` 段处理）。
 `file_id` 回传时可直接使用事件里给出的值（图片/语音/视频/文件均会给出可解析的 URL 或文件名）。
@@ -124,6 +128,7 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 
 - **媒体代理归属**：媒体代理基址由第一个声明它的适配器设置。v11 已启用时 v12 不再改写，因此只开 v11 反向 WS 的用户不会看到图片地址被换成 v12 端口。
 - **媒体下载只触发一次**：v12 的翻译器在 v11 适配器存在时不重复调用 `downloadRichMedia`，同一张图不会请求两次。
+- **平台拒绝不再静默成功**：群写操作（改群名、退群等）会 `await` 内核调用，失败时返回 `34000` 而不是先回 `ok`；也不会留下未处理的 Promise rejection 把进程带崩。
 - **同 peer 发送串行化**：`sendMessage` 按 `chatType:peerUid` 串行执行，避免 v11 / v12 并发发送时互相取走对方的 `onAddSendMsg`，导致返回错误 msgId、撤回错消息。
 - v12 关闭时（`ONEBOT12_WS_PORT=0` 且无反向 URL）适配器不会被实例化，现有行为完全不变。
 

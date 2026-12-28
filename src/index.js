@@ -90,7 +90,10 @@ function parseConfig(argv = process.argv, env = process.env) {
     if (arg.startsWith("--onebot12-ws-reverse=")) {
       config.onebot12WsReverseUrls = parseJsonArray(arg.split("=").slice(1).join("="));
     }
-    if (arg.startsWith("--onebot12-token=")) config.onebot12Token = arg.split("=")[1];
+    if (arg.startsWith("--onebot12-token=")) {
+      // token 里可能含 '='（如 base64 尾部填充），不能按第一个 '=' 截断
+      config.onebot12Token = arg.split("=").slice(1).join("=");
+    }
     if (arg.startsWith("--milky-port=")) config.milkyPort = parseInt(arg.split("=")[1]);
     if (arg.startsWith("--milky-token=")) config.milkyToken = arg.split("=")[1];
     if (arg.startsWith("--milky-webhook=")) {

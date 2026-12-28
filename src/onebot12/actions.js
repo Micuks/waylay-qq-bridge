@@ -141,16 +141,25 @@ actions.set_group_name = async (params, ctx) => {
   if (typeof groupName !== "string" || !groupName.trim()) {
     throw new ApiError(RTC.BAD_PARAM, "缺少参数 group_name");
   }
-  await ctx.callV11("set_group_name", { group_id: groupId, group_name: groupName });
+  try {
+    await ctx.callV11("set_group_name", { group_id: groupId, group_name: groupName });
+  } catch (e) {
+    throw new ApiError(RTC.PLATFORM, e?.message || "平台拒绝设置群名");
+  }
   return null;
 };
 
 actions.leave_group = async (params, ctx) => {
   const groupId = requireId(params, "group_id");
-  await ctx.callV11("set_group_leave", {
-    group_id: groupId,
-    is_dismiss: Boolean(params?.is_dismiss),
-  });
+  // 内核只提供 quitGroup，没有解散群（dismiss）能力，直接拒绝而不是假装成功
+  if (params?.is_dismiss) {
+    throw new ApiError(RTC.UNSUPPORTED_PARAM, "暂不支持解散群（is_dismiss=true）");
+  }
+  try {
+    await ctx.callV11("set_group_leave", { group_id: groupId });
+  } catch (e) {
+    throw new ApiError(RTC.PLATFORM, e?.message || "平台拒绝退群");
+  }
   return null;
 };
 
@@ -182,6 +191,14 @@ actions.send_message = async (params, ctx) => {
 
 actions.delete_message = async (params, ctx) => {
   const messageId = requireId(params, "message_id");
+  const shortId = Number(messageId);
+  const cached = Number.isFinite(shortId) && typeof ctx.eventTranslator?.getCachedMsg === "function"
+    ? ctx.eventTranslator.getCachedMsg(shortId)
+    : null;
+  const rawId = messageId.includes("_") ? messageId : "";
+  if (!cached && !rawId) {
+    throw new ApiError(RTC.LOGIC, "消息不存在或不在缓存中，无法撤回");
+  }
   await ctx.callV11("delete_msg", { message_id: messageId });
   return null;
 };
@@ -202,6 +219,19 @@ async function handleAction(request, ctx) {
   });
 
   if (!name) return reply("failed", RTC.BAD_REQUEST, null, "缺少 action 字段");
+
+  // 单账号连接下 self 可以缺省；一旦指定，必须是当前账号（v12 10102）
+  const META_ACTIONS = new Set(["get_version", "get_status"]);
+  if (!META_ACTIONS.has(name) && request.self !== undefined && request.self !== null) {
+    const self = request.self;
+    if (typeof self !== "object" || Array.isArray(self) || self.user_id === undefined) {
+      return reply("failed", RTC.BAD_REQUEST, null, "self 字段格式错误");
+    }
+    const platform = self.platform === undefined ? "qq" : str(self.platform);
+    if (platform !== "qq" || str(self.user_id) !== ctx.selfId) {
+      return reply("failed", RTC.UNKNOWN_SELF, null, `未知的机器人账号: ${platform}:${str(self.user_id)}`);
+    }
+  }
 
   const handler = Object.hasOwn(actions, name) ? actions[name] : null;
   if (!handler) {

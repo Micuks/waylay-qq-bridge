@@ -235,7 +235,7 @@ environment:
 | `ONEBOT_WS_HOST` | `0.0.0.0` | OneBot v11 监听地址 |
 | `ONEBOT_WS_REVERSE_URLS` | `[]` | 反向 WS URL 列表（JSON 数组） |
 | `ONEBOT_TOKEN` | — | OneBot v11 鉴权 Token |
-| `ONEBOT12_WS_PORT` | `0` | OneBot v12 正向 WS 端口（0 = 禁用，同端口提供 HTTP API） |
+| `ONEBOT12_WS_PORT` | `0` | OneBot v12 正向 WS 端口（0 = 禁用） |
 | `ONEBOT12_WS_HOST` | `ONEBOT_WS_HOST` / `0.0.0.0` | OneBot v12 监听地址 |
 | `ONEBOT12_WS_REVERSE_URLS` | `[]` | OneBot v12 反向 WS URL 列表（JSON 数组） |
 | `ONEBOT12_TOKEN` | — | OneBot v12 鉴权 Token |

@@ -111,7 +111,8 @@ function v11SegmentToV12(seg) {
       return {
         type: "file",
         data: {
-          file_id: str(d.file_id || d.url || d.file),
+          // fileUuid 无法直接回发，优先给出可解析的路径 / URL
+          file_id: str(d.url || d.file || d.file_id),
           ...(d.file ? { [QQ + "file"]: str(d.file) } : {}),
           ...(d.url ? { [QQ + "url"]: str(d.url) } : {}),
           ...(d.file_size ? { [QQ + "file_size"]: str(d.file_size) } : {}),
@@ -235,14 +236,14 @@ function v12SegmentToV11(seg) {
     case "voice":
     case "audio":
     case "video": {
-      const file = pick(d, ["file_id", QQ + "url", QQ + "file", "url", "file"]);
+      const file = pick(d, [QQ + "url", "url", QQ + "file", "file", "file_id"]);
       if (!file) throw new SegmentError(RTC.BAD_SEGMENT_DATA, `${type} 缺少 file_id`);
       const v11Type = type === "voice" || type === "audio" ? "record" : type;
       return { type: v11Type, data: { file: str(file) } };
     }
 
     case "file": {
-      const file = pick(d, ["file_id", QQ + "url", QQ + "file", "url", "file"]);
+      const file = pick(d, [QQ + "url", "url", QQ + "file", "file", "file_id"]);
       if (!file) throw new SegmentError(RTC.BAD_SEGMENT_DATA, "file 缺少 file_id");
       const name = str(pick(d, [QQ + "file", "name"]));
       return { type: "file", data: { file: str(file), ...(name ? { name } : {}) } };
@@ -282,16 +283,8 @@ function v12SegmentToV11(seg) {
       return { type: "music", data: { ...d } };
 
     case "node":
-    case "forward": {
-      const id = pick(d, ["message_id", "id"]);
-      if (!id) {
-        throw new SegmentError(
-          RTC.UNSUPPORTED_SEGMENT_DATA,
-          "node 消息段仅支持按 message_id 转发，自定义节点数组暂未实现"
-        );
-      }
-      return { type: "forward", data: { id: str(id) } };
-    }
+    case "forward":
+      throw new SegmentError(RTC.UNSUPPORTED_SEGMENT, "node 消息段暂不支持在 send_message 中发送");
 
     case "shake":
       return { type: "shake", data: {} };
@@ -304,11 +297,23 @@ function v12SegmentToV11(seg) {
   }
 }
 
+// v11 发送管线真正能构造出来的段类型；其余类型（mface / markdown / shake / forward ...）
+// 在 oneBotToNt 里会被静默丢弃，因此在这里直接拒绝，避免「只发了文本却返回成功」。
+const SENDABLE_V11_TYPES = new Set([
+  "text", "at", "reply", "image", "video", "record", "file", "json", "dice", "rps", "music", "face",
+]);
+
 /** Convert a v12 message value to an array of v11 segments. */
 function v12MessageToV11(message) {
   const segments = normalizeV12Message(message);
   const out = [];
-  for (const seg of segments) out.push(v12SegmentToV11(seg));
+  for (const seg of segments) {
+    const converted = v12SegmentToV11(seg);
+    if (!SENDABLE_V11_TYPES.has(converted.type)) {
+      throw new SegmentError(RTC.UNSUPPORTED_SEGMENT, `不支持发送的消息段: ${seg?.type}`);
+    }
+    out.push(converted);
+  }
   return out;
 }
 

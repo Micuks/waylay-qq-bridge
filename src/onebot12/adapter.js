@@ -53,6 +53,7 @@ class OneBot12Adapter {
     this.reverseClients = new Map(); // url -> ws
     this.reverseClientSelfIds = new Map(); // url -> selfId
     this.reverseConnecting = new Set();
+    this._reverseNoProtocol = new Set(); // 已确认不协商子协议的应用端 URL
     this._reverseReconnectTimers = new Map();
     this._reverseReconnectDelayMs =
       Number(config?.wsReverseReconnectMs) > 0
@@ -219,20 +220,37 @@ class OneBot12Adapter {
 
   // ---- Forward WebSocket ----
 
+  _handleUpgrade(req, socket, head) {
+    let url;
+    try { url = new URL(req.url, "http://localhost"); }
+    catch { url = new URL("http://localhost/"); }
+
+    if (url.pathname !== "/") {
+      socket.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return false;
+    }
+
+    if (!this._authorized(req, url)) {
+      console.warn("[onebot12] Forward WS: auth failed");
+      socket.write("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return false;
+    }
+
+    this.wss.handleUpgrade(req, socket, head, (ws) => this.wss.emit("connection", ws, req));
+    return true;
+  }
+
   async _startForwardWS() {
     this.wsHttpServer = http.createServer((req, res) => this._httpHandler(req, res));
 
-    this.wss = new WebSocketServer({ server: this.wsHttpServer, path: "/" });
-    this.wss.on("connection", (ws, req) => {
-      let url;
-      try { url = new URL(req.url, "http://localhost"); }
-      catch { url = new URL("http://localhost/"); }
-      if (!this._authorized(req, url)) {
-        console.warn("[onebot12] Forward WS: auth failed");
-        ws.close(1008, "Unauthorized");
-        return;
-      }
+    // noServer + 手动 upgrade：鉴权失败要在握手阶段返回 HTTP 401，
+    // 而不是先 101 再关闭连接。
+    this.wss = new WebSocketServer({ noServer: true });
+    this.wsHttpServer.on("upgrade", (req, socket, head) => this._handleUpgrade(req, socket, head));
 
+    this.wss.on("connection", (ws, req) => {
       console.log("[onebot12] Forward WS client connected");
       this.forwardClients.add(ws);
 
@@ -280,6 +298,20 @@ class OneBot12Adapter {
     this._reverseReconnectTimers.set(url, timer);
   }
 
+  /** 反向 WS 握手头：OneBot 12 要求 Sec-WebSocket-Protocol: <onebot_version>.<impl> */
+  _reverseHandshake(selfId, withProtocol = true) {
+    const headers = {
+      "X-Self-ID": selfId,
+      "X-Client-Role": "Universal",
+      "User-Agent": "Waylay/onebot12",
+    };
+    if (this.config.token) headers.Authorization = `Bearer ${this.config.token}`;
+    return {
+      protocols: withProtocol ? ["12.waylay"] : [],
+      options: { headers },
+    };
+  }
+
   _startReverseWS() {
     if (this._stopped || !this.config.wsReverseUrls?.length) return;
     const selfId = this.selfId;
@@ -307,18 +339,14 @@ class OneBot12Adapter {
     const current = this.reverseClients.get(url);
     if ((current && current.readyState !== WebSocket.CLOSED) || this.reverseConnecting.has(url)) return;
 
-    const headers = {
-      "X-Self-ID": selfId,
-      "X-Client-Role": "Universal",
-      "User-Agent": "Waylay/onebot12",
-    };
-    if (this.config.token) headers.Authorization = `Bearer ${this.config.token}`;
+    const withProtocol = !this._reverseNoProtocol.has(url);
+    const handshake = this._reverseHandshake(selfId, withProtocol);
 
     let ws, origin;
     try {
       origin = new URL(url).origin;
       this.reverseConnecting.add(url);
-      ws = new WebSocket(url, { headers });
+      ws = new WebSocket(url, handshake.protocols, handshake.options);
     } catch {
       this.reverseConnecting.delete(url);
       console.warn("[onebot12] Invalid reverse WebSocket URL");
@@ -356,6 +384,12 @@ class OneBot12Adapter {
       if (this.reverseClients.get(url) === ws) {
         this.reverseClients.delete(url);
         this.reverseClientSelfIds.delete(url);
+      }
+      // 应用端不回显 12.waylay 子协议时退化为普通握手，避免整条反向链路不可用
+      if (withProtocol && !this.reverseClients.has(url) && /subprotocol/i.test(e.message || "")) {
+        this._reverseNoProtocol.add(url);
+        console.warn("[onebot12] 应用端未回显 12.waylay 子协议，改用普通握手重连");
+        this._scheduleReverseReconnect(url);
       }
     });
   }

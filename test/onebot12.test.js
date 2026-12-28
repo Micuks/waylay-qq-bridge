@@ -134,7 +134,7 @@ describe("onebot12 message segments", () => {
     };
     assert.equal(codeOf([{ type: "location", data: {} }]), 10005);
     assert.equal(codeOf([{ type: "mention", data: {} }]), 10006);
-    assert.equal(codeOf([{ type: "node", data: {} }]), 10007);
+    assert.equal(codeOf([{ type: "node", data: { message_id: "1" } }]), 10005);
   });
 });
 
@@ -406,5 +406,140 @@ describe("onebot12 adapter", () => {
     assert.notEqual(first.message_id, second.message_id);
     assert.equal(first.message_id, 1);
     assert.equal(second.message_id, 2);
+  });
+});
+
+// ---------------------------------------------------------------- review regressions
+
+describe("onebot12 review regressions", () => {
+  it("surfaces platform rejection instead of answering ok", async () => {
+    const ctx = createCtx({
+      callV11: async () => { throw new Error("platform denied"); },
+    });
+    const res = await handleAction({
+      action: "set_group_name",
+      params: { group_id: "555", group_name: "new" },
+    }, ctx);
+    assert.equal(res.status, "failed");
+    assert.equal(res.retcode, 34000);
+    assert.match(res.message, /platform denied/);
+
+    const leave = await handleAction({
+      action: "leave_group",
+      params: { group_id: "555" },
+    }, createCtx({ callV11: async () => { throw new Error("nope"); } }));
+    assert.equal(leave.retcode, 34000);
+  });
+
+  it("rejects leave_group with is_dismiss instead of silently quitting", async () => {
+    const ctx = createCtx();
+    const res = await handleAction({
+      action: "leave_group",
+      params: { group_id: "555", is_dismiss: true },
+    }, ctx);
+    assert.equal(res.retcode, 10004);
+    assert.equal(ctx.calls.length, 0);
+  });
+
+  it("fails delete_message for unknown message ids", async () => {
+    const res = await handleAction({ action: "delete_message", params: { message_id: "42" } }, createCtx());
+    assert.equal(res.status, "failed");
+    assert.equal(res.retcode, 35000);
+  });
+
+  it("refuses mixed messages containing segments the sender cannot build", async () => {
+    for (const type of ["qq.mface", "qq.markdown", "qq.node", "qq.shake"]) {
+      const ctx = createCtx();
+      const res = await handleAction({
+        action: "send_message",
+        params: {
+          detail_type: "private",
+          user_id: "777",
+          message: [
+            { type: "text", data: { text: "hi" } },
+            { type, data: { id: "1", content: "x", message_id: "1" } },
+          ],
+        },
+      }, ctx);
+      assert.equal(res.retcode, 10005, type);
+      assert.equal(ctx.calls.length, 0, `${type} 不应发出部分消息`);
+    }
+  });
+
+  it("round-trips a file segment with fileUuid plus a resolvable path", () => {
+    const [v12] = v11MessageToV12([
+      { type: "file", data: { file: "a.pdf", url: "/tmp/a.pdf", file_id: "uuid-1", file_size: "10" } },
+    ]);
+    assert.equal(v12.data.file_id, "/tmp/a.pdf");
+    assert.equal(v12.data["qq.file"], "a.pdf");
+
+    const [back] = v12MessageToV11([v12]);
+    assert.deepEqual(back, { type: "file", data: { file: "/tmp/a.pdf", name: "a.pdf" } });
+  });
+
+  it("rejects actions addressed to another self", async () => {
+    const other = await handleAction({
+      action: "get_self_info",
+      params: {},
+      self: { platform: "qq", user_id: "99999" },
+    }, createCtx());
+    assert.equal(other.retcode, 10102);
+
+    const same = await handleAction({
+      action: "get_self_info",
+      params: {},
+      self: { platform: "qq", user_id: "10001" },
+    }, createCtx());
+    assert.equal(same.status, "ok");
+
+    const meta = await handleAction({
+      action: "get_version",
+      params: {},
+      self: { platform: "qq", user_id: "99999" },
+    }, createCtx());
+    assert.equal(meta.status, "ok");
+  });
+
+  it("keeps '=' inside the CLI token", () => {
+    const { parseConfig } = require("../src/index");
+    const config = parseConfig(["node", "index.js", "--onebot12-token=abc=="], {});
+    assert.equal(config.onebot12Token, "abc==");
+  });
+
+  it("answers 401 during the websocket upgrade when auth fails", () => {
+    const adapter = createAdapter({ token: "t" });
+    let upgraded = false;
+    adapter.wss = { handleUpgrade: () => { upgraded = true; } };
+
+    const socket = {
+      written: "",
+      write(chunk) { this.written += chunk; },
+      destroy() { this.destroyed = true; },
+    };
+
+    assert.equal(adapter._handleUpgrade({ headers: {}, url: "/" }, socket, null), false);
+    assert.match(socket.written, /401 Unauthorized/);
+    assert.equal(socket.destroyed, true);
+    assert.equal(upgraded, false);
+
+    const okSocket = {
+      written: "",
+      write(chunk) { this.written += chunk; },
+      destroy() { this.destroyed = true; },
+    };
+    assert.equal(
+      adapter._handleUpgrade({ headers: { authorization: "Bearer t" }, url: "/" }, okSocket, null),
+      true
+    );
+    assert.equal(upgraded, true);
+  });
+
+  it("advertises the 12.waylay subprotocol on reverse websocket handshakes", () => {
+    const adapter = createAdapter({ token: "t" });
+    const handshake = adapter._reverseHandshake("10001");
+    assert.deepEqual(handshake.protocols, ["12.waylay"]);
+    assert.equal(handshake.options.headers["X-Self-ID"], "10001");
+    assert.equal(handshake.options.headers.Authorization, "Bearer t");
+    assert.deepEqual(adapter._reverseHandshake("10001", false).protocols, []);
   });
 });
