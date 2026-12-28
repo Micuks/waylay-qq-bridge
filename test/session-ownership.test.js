@@ -510,8 +510,9 @@ test("duplicate reverse endpoints start one connection and malformed configurati
   const bridge = { selfInfo: { uin: "" }, isOnline: () => Boolean(bridge.selfInfo.uin) };
   const adapter = new OneBotAdapter({ wsReverseUrls: ["ws://localhost/one", "ws://localhost/one"] }, bridge);
   const attempts = [];
-  assert.doesNotThrow(() => adapter._connectReverseWS("bad-url"));
-  adapter._connectReverseWS = (url) => attempts.push(url);
+  assert.doesNotThrow(() => adapter.reverse.connect("bad-url"));
+  // 连接生命周期收在共用管理器里，这里直接观察它的 connect
+  adapter.reverse.connect = (url) => attempts.push(url);
   t.after(() => clearInterval(adapter._heartbeatTimer));
   await adapter.start();
   assert.deepEqual(attempts, []);
