@@ -239,7 +239,9 @@ environment:
 | `ONEBOT12_WS_HOST` | `ONEBOT_WS_HOST` / `0.0.0.0` | OneBot v12 监听地址 |
 | `ONEBOT12_WS_REVERSE_URLS` | `[]` | OneBot v12 反向 WS URL 列表（JSON 数组） |
 | `ONEBOT12_TOKEN` | — | OneBot v12 鉴权 Token |
+| `ONEBOT12_HTTP_PORT` | `0` | OneBot v12 独立 HTTP API 端口（0 = 不单独监听） |
 | `ONEBOT12_HEARTBEAT_INTERVAL_MS` | `30000` | OneBot v12 心跳间隔（毫秒） |
+| `ONEBOT12_EVENT_BUFFER_SIZE` | `1000` | `get_latest_events` 事件缓冲区条数（0 = 不限） |
 | `MUSIC_SIGN_URL` | — | 音乐卡片签名服务地址（OneBot `music` 消息段必需；QQ 会拒收未签名的音乐 Ark 卡片） |
 | `MUSIC_SIGN_TOKEN` | — | 音乐卡片签名服务可选 Bearer Token |
 | `MILKY_HTTP_PORT` | `0` | Milky 协议 HTTP/WS/SSE 端口（0 = 禁用） |
@@ -439,7 +441,7 @@ ONEBOT12_TOKEN=your_token \
 node src/index.js --mode=protocol
 ```
 
-- 正向 WS：`ws://host:3002/`，同端口提供 `/file/` 媒体代理
+- 正向 WS：`ws://host:3002/`，同端口提供 `/file/` 媒体代理与 HTTP 动作接口（`POST /`）
 - 反向 WS：带 `X-Self-ID`、`X-Client-Role: Universal`、`Authorization: Bearer <token>`
 
 只覆盖基础收发：`send_message` / `delete_message` / `get_self_info` / `get_user_info` / `get_friend_list` / `get_group_*` / `set_group_name` / `leave_group` 等标准动作，消息、通知、请求与 `meta.connect` / `meta.heartbeat` / `meta.status_update` 元事件。频道、HTTP 轮询与 `qq.` 扩展动作作为后续独立改动。完整映射见 [docs/onebot12.md](docs/onebot12.md)。

@@ -341,6 +341,7 @@ class BridgeServer {
       onebot12: {
         enabled: Boolean(onebot12),
         ws_port: cfg.onebot12WsPort || 0,
+        http_port: cfg.onebot12HttpPort || 0,
         reverse_urls: Array.isArray(cfg.onebot12WsReverseUrls) ? cfg.onebot12WsReverseUrls.length : 0,
         forward_clients: onebot12ForwardClients,
         reverse_clients: onebot12ReverseConnected,

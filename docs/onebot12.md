@@ -4,8 +4,8 @@ Waylay 在原有 OneBot v11 / Milky 之外，提供一个 OneBot v12（OneBot 12
 它复用 v11 的 NTQQ 内核与事件翻译器，只在协议层做重写：**v12 请求 → v11 动作 → NTQQ**，**NTQQ 事件 → v11 事件 → v12 事件**。
 v12 关闭时没有任何代码路径被激活；v11 与 v12 同时开启时共用同一条发送管线与媒体代理。
 
-本适配器只覆盖基础收发：连接、鉴权、消息事件、通知/请求事件、元事件、消息发送与撤回、常用查询。
-频道（Guild / Channel）、HTTP 轮询（`get_latest_events`）与 `qq.` 扩展动作不在本适配器范围内，作为后续独立改动提交。
+本适配器覆盖基础收发：连接、鉴权、消息事件、通知/请求事件、元事件、消息发送与撤回、常用查询，以及 HTTP 通信方式与 `get_latest_events` 事件轮询。
+频道（Guild / Channel）与 `qq.` 扩展动作不在本适配器范围内，作为后续独立改动提交。
 
 ## 快速开始
 
@@ -18,8 +18,9 @@ ONEBOT12_TOKEN=your_token \
 node src/index.js --mode=protocol
 ```
 
-- 正向 WebSocket：`ws://host:3002/`（同端口提供 `/file/` 媒体代理）
+- 正向 WebSocket：`ws://host:3002/`（同端口提供 `/file/` 媒体代理与 HTTP 动作接口）
 - 反向 WebSocket：Waylay 主动连接应用端，带 `X-Self-ID`、`X-Client-Role: Universal`、`Sec-WebSocket-Protocol: 12.waylay`、`Authorization: Bearer <token>`；应用端不回显 `12.waylay` 子协议时会退化为普通握手重连并打印告警
+- HTTP：`POST http://host:<ws_port 或 http_port>/`，请求体为 `{ action, params, echo }`；也支持 `POST /<action>` 直接以参数为请求体
 
 鉴权：`Authorization: Bearer <token>`，或 `?access_token=<token>`（与 v12 规范一致）。正向 WS 在握手阶段直接返回 HTTP 401，不会先建立连接再关闭。
 
@@ -31,9 +32,12 @@ node src/index.js --mode=protocol
 | `ONEBOT12_WS_HOST` | `ONEBOT_WS_HOST` 或 `0.0.0.0` | 正向 WS 监听地址 |
 | `ONEBOT12_WS_REVERSE_URLS` | `[]` | 反向 WS URL 列表（JSON 数组） |
 | `ONEBOT12_TOKEN` | — | 鉴权 Token |
+| `ONEBOT12_HTTP_PORT` | `0` | 独立 HTTP API 端口（0 = 不单独监听，仅用正向 WS 端口） |
+| `ONEBOT12_HTTP_HOST` | `ONEBOT12_WS_HOST` | HTTP API 监听地址 |
 | `ONEBOT12_HEARTBEAT_INTERVAL_MS` | `30000` | 心跳间隔（毫秒） |
+| `ONEBOT12_EVENT_BUFFER_SIZE` | `1000` | `get_latest_events` 事件缓冲区条数（0 = 不限） |
 
-命令行参数：`--onebot12-ws-port`、`--onebot12-ws-host`、`--onebot12-ws-reverse`、`--onebot12-token`。
+命令行参数：`--onebot12-ws-port`、`--onebot12-ws-host`、`--onebot12-ws-reverse`、`--onebot12-token`、`--onebot12-http-port`、`--onebot12-http-host`。
 
 Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` 中加入 `- "3002:3002"`，避免宿主机端口被无条件占用。
 
@@ -46,6 +50,7 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 | --- | --- | --- |
 | `get_version` | — | `{ impl, version, onebot_version: "12" }` |
 | `get_status` | — | `{ good, bots: [{ self, online }] }` |
+| `get_latest_events` | `limit`, `timeout` | 从事件缓冲区取事件（HTTP 轮询用） |
 | `get_self_info` | — | 机器人自身信息 |
 | `get_user_info` | `user_id` | 好友或陌生人信息 |
 | `get_friend_list` | — | 好友列表 |
@@ -98,6 +103,17 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 
 单账号连接下 `self` 可以缺省；一旦指定，必须是当前登录账号。`self.platform` 非 `qq` 或 `self.user_id` 与当前账号不一致时返回 `10102 Unknown Self`，不会用当前账号代替发送。元动作（`get_version` / `get_status`）忽略 `self`。
 
+## HTTP 通信方式
+
+- `POST /`：请求体 `{ "action": "...", "params": {...}, "echo": "..." }`，响应为动作响应。
+- `POST /<action>`：请求体直接是 `params`，动作名取自路径（`POST /get_version`）。
+- `Content-Type` 必须是 `application/json`（可带 charset）；其它类型（含 `application/msgpack`）返回 415。
+- 鉴权与 WS 相同：`Authorization: Bearer <token>` 或 `?access_token=<token>`，失败返回 HTTP 401。
+- 请求体非法 JSON：读完请求体后返回 HTTP 200 + `retcode: 10001`；超过 8 MiB 返回 413。
+- 非 `POST` / `GET /file/` 的请求返回 405，不提供匿名状态入口。
+- `get_latest_events`：仅支持 HTTP 轮询（WS 上调用返回 `10002`）；`limit` 为非负整数（0 = 取全部）；`timeout` 为非负整数，单位是**秒**，`timeout > 0` 时最多等待该秒数等首条事件；缓冲区由 `ONEBOT12_EVENT_BUFFER_SIZE` 控制（0 = 不限）。客户端断开时对应的等待者会被清理，事件留在缓冲区给下一次轮询。
+- WS 连接会实时推送事件，同时事件也会进入缓冲区，供 HTTP 轮询读取。
+
 ## 消息段
 
 | v12 消息段 | 收 | 发 | 说明 |
@@ -130,11 +146,10 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 - **媒体下载只触发一次**：v12 的翻译器在 v11 适配器存在时不重复调用 `downloadRichMedia`，同一张图不会请求两次。
 - **平台拒绝不再静默成功**：群写操作（改群名、退群等）会 `await` 内核调用，失败时返回 `34000` 而不是先回 `ok`；也不会留下未处理的 Promise rejection 把进程带崩。
 - **同 peer 发送串行化**：`sendMessage` 按 `chatType:peerUid` 串行执行，避免 v11 / v12 并发发送时互相取走对方的 `onAddSendMsg`，导致返回错误 msgId、撤回错消息。
-- v12 关闭时（`ONEBOT12_WS_PORT=0` 且无反向 URL）适配器不会被实例化，现有行为完全不变。
+- v12 关闭时（`ONEBOT12_WS_PORT=0`、`ONEBOT12_HTTP_PORT=0` 且无反向 URL）适配器不会被实例化，现有行为完全不变。
 
 ## 后续（不在本次范围）
 
 - 频道（Guild / Channel）：`message.channel`、`channel_message_delete`、`detail_type: "channel"` 发送与撤回、`get_guild_*` / `get_channel_*` 查询
-- HTTP 通信方式与 `get_latest_events` 事件缓冲
 - `qq.` 扩展动作（群名片、管理员、禁言、踢人、戳一戳、群历史、点赞）
 - `upload_file`、MessagePack、Webhook 推送

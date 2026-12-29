@@ -84,6 +84,23 @@ actions.get_status = async (params, ctx) => {
   };
 };
 
+actions.get_latest_events = async (params, ctx) => {
+  if (ctx?.transport === "ws") {
+    // 文档约定只供 HTTP 轮询；WS 调用会留下无人消费的等待者
+    throw new ApiError(RTC.UNSUPPORTED_ACTION, "get_latest_events 仅支持 HTTP 轮询");
+  }
+  const limit = params?.limit === undefined ? 0 : params.limit;
+  if (!Number.isInteger(limit) || limit < 0) {
+    throw new ApiError(RTC.BAD_PARAM, "limit 必须是非负整数");
+  }
+  // OneBot 12 的 timeout 单位是秒
+  const timeoutSec = params?.timeout === undefined ? 0 : params.timeout;
+  if (!Number.isInteger(timeoutSec) || timeoutSec < 0) {
+    throw new ApiError(RTC.BAD_PARAM, "timeout 必须是非负整数（秒）");
+  }
+  return ctx.adapter.takeEvents(limit, timeoutSec * 1000, ctx.signal);
+};
+
 // ---------------------------------------------------------------- user
 
 actions.get_self_info = async (params, ctx) => {
