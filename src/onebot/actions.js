@@ -335,12 +335,12 @@ function serializePeerSend(key, task) {
   return run;
 }
 
-async function sendMessage(peer, message, bridge, eventTranslator) {
+async function sendMessage(peer, message, bridge, eventTranslator, options = {}) {
   const key = `${peer.chatType}:${peer.peerUid}`;
-  return serializePeerSend(key, () => _sendMessage(peer, message, bridge, eventTranslator));
+  return serializePeerSend(key, () => _sendMessage(peer, message, bridge, eventTranslator, options));
 }
 
-async function _sendMessage(peer, message, bridge, eventTranslator) {
+async function _sendMessage(peer, message, bridge, eventTranslator, options = {}) {
   if (!bridge.session) throw new Error("Session not ready");
 
   // Build UID+name resolver for @ mentions (async pre-resolve, then sync pass to converter)
@@ -465,6 +465,13 @@ async function _sendMessage(peer, message, bridge, eventTranslator) {
     const result = await msgService.sendMsg("0", peer, elements, new Map());
     console.log("[onebot-actions] sendMsg result:", JSON.stringify(result)?.substring(0, 200));
 
+    // 明确拒绝（result 为正数）直接失败；-1 是异步媒体上传，仍走 onAddSendMsg
+    const resultCode = Number(result?.result);
+    if (options.strict && Number.isFinite(resultCode) && resultCode > 0) {
+      if (sendWaiter) sendWaiter.cancel();
+      throw new Error(result.errMsg || "发送消息被平台拒绝");
+    }
+
     // NTQQ's sendMsg usually returns { result: 0, errMsg: "" } without a msgId
     // (or -1 for async BDH media uploads); the real msgId arrives via onAddSendMsg.
     let msgId = result?.msgId || result?.result?.msgId;
@@ -495,9 +502,14 @@ function resolveRecallTarget(params, bridge, eventTranslator) {
   const cached = Number.isFinite(shortId) ? eventTranslator.getCachedMsg(shortId) : null;
   let peer = null;
   if (cached) {
-    peer = cached.group_id
-      ? { chatType: 2, peerUid: String(cached._peerUid || cached.group_id), guildId: "" }
-      : { chatType: cached._chatType || 1, peerUid: String(cached._peerUid || eventTranslator.getUidByUin(cached.user_id) || cached.user_id), guildId: "" };
+    if (cached._chatType === 3) {
+      // 频道消息需要 chatType=3 + guildId，缺一不可
+      peer = { chatType: 3, peerUid: String(cached._peerUid || ""), guildId: String(cached._guildId || "") };
+    } else {
+      peer = cached.group_id
+        ? { chatType: 2, peerUid: String(cached._peerUid || cached.group_id), guildId: "" }
+        : { chatType: cached._chatType || 1, peerUid: String(cached._peerUid || eventTranslator.getUidByUin(cached.user_id) || cached.user_id), guildId: "" };
+    }
   } else if (typeof bridge.session.getMsgMeta === "function") {
     const meta = bridge.session.getMsgMeta(msgId);
     if (meta) {

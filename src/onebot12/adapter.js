@@ -6,10 +6,16 @@ const { WebSocketServer, WebSocket } = require("ws");
 const { mapReplacer, sendWebSocket } = require("../transport");
 const { runAction, GroupMemberPreload } = require("../adapter-session");
 const { EventTranslator } = require("../onebot/events");
-const { setFileProxyBase, getFileProxyBase, getImageFilePath } = require("../onebot/message");
+const { setFileProxyBase, getFileProxyBase, getImageFilePath, ntToOneBot } = require("../onebot/message");
 const { handlers: v11Handlers } = require("../onebot/actions");
 const { handleAction } = require("./actions");
-const { v11EventToV12, statusUpdateEvent, v12VersionInfo } = require("./events");
+const {
+  v11EventToV12,
+  statusUpdateEvent,
+  v12VersionInfo,
+  channelMessageEvent,
+  channelMessageDeleteEvent,
+} = require("./events");
 const { ReverseWsManager, serveMediaFile } = require("../onebot-common");
 
 const DEFAULT_HEARTBEAT_MS = 30000;
@@ -446,13 +452,124 @@ class OneBot12Adapter {
     const options = { online: this.isOnline(), interval: this._heartbeatIntervalMs };
     for (const v11Event of v11Events) {
       for (const event of v11EventToV12(v11Event, this.selfId, options)) {
-        this._broadcast(event);
+        this._broadcast(this._mapReplyIds(event));
+      }
+    }
+
+    // 频道消息不走 v11 翻译器（chatType=3 不在其分支里），这里直接构造
+    if (listenerName === "nodeIKernelMsgListener") {
+      for (const event of this._channelEvents(eventName, data)) {
+        this._broadcast(this._mapReplyIds(event));
       }
     }
 
     if (listenerName === "nodeIKernelGroupListener" && eventName === "onGroupListUpdate") {
       this.memberPreload.schedule();
     }
+  }
+
+  // ---- channel (guild) events ----
+
+  _msgList(data) {
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data?.msgList)) return data.msgList;
+    return data ? [data] : [];
+  }
+
+  _cacheChannelMessage(msg) {
+    const shortId = this.eventTranslator.createShortId(msg.msgId);
+    const segments = ntToOneBot(msg.elements, msg);
+    this.eventTranslator.cacheMsg(shortId, {
+      time: parseInt(msg.msgTime) || Math.floor(Date.now() / 1000),
+      self_id: Number(this.selfId) || 0,
+      message: segments,
+      // 频道 ID 可能是 19 位，Number 会丢精度，统一保留字符串
+      user_id: msg.senderUin == null ? "" : String(msg.senderUin),
+      sender: {
+        user_id: msg.senderUin == null ? "" : String(msg.senderUin),
+        nickname: msg.sendNickName || "",
+        card: msg.senderMemberName || msg.sendMemberName || "",
+      },
+      _ntMsgSeq: msg.msgSeq || "0",
+      // 有些内核事件只带 peerUin，撤回时同样要能定位
+      _peerUid: msg.peerUid || msg.peerUin || "",
+      _chatType: 3,
+      _guildId: msg.guildId || "",
+    });
+    return shortId;
+  }
+
+  _channelEvents(eventName, data) {
+    if (eventName === "onAddSendMsg") {
+      // 自己发出的频道消息只入缓存，供 delete_message 使用（与 v11 行为一致）
+      for (const msg of this._msgList(data)) {
+        if (msg && msg.chatType === 3 && msg.msgId && msg.msgId !== "0") {
+          this._cacheChannelMessage(msg);
+        }
+      }
+      return [];
+    }
+
+    if (eventName === "onRecvMsg" || eventName === "onRecvActiveMsg") {
+      const events = [];
+      for (const msg of this._msgList(data)) {
+        if (!msg || msg.chatType !== 3 || !msg.msgId) continue;
+        const shortId = this._cacheChannelMessage(msg);
+        const cached = this.eventTranslator.getCachedMsg(shortId);
+        events.push(channelMessageEvent({
+          time: parseInt(msg.msgTime) || Math.floor(Date.now() / 1000),
+          selfId: this.selfId,
+          messageId: shortId,
+          segments: cached?.message || [],
+          guildId: msg.guildId || "",
+          channelId: msg.peerUid || msg.peerUin || "",
+          userId: msg.senderUin || "",
+          sender: {
+            nickname: msg.sendNickName || "",
+            card: msg.senderMemberName || msg.sendMemberName || "",
+          },
+        }));
+      }
+      return events;
+    }
+
+    if (eventName === "onMsgInfoListUpdate") {
+      const events = [];
+      for (const msg of this._msgList(data)) {
+        if (!msg || msg.chatType !== 3) continue;
+        if (!msg.recallTime || msg.recallTime === "0") continue;
+        const shortId = this.eventTranslator._msgIdMap.get(msg.msgId) || 0;
+        events.push(channelMessageDeleteEvent({
+          time: Math.floor(Date.now() / 1000),
+          selfId: this.selfId,
+          messageId: shortId,
+          guildId: msg.guildId || "",
+          channelId: msg.peerUid || msg.peerUin || "",
+          userId: msg.senderUin || "",
+          operatorId: msg.senderUin || "",
+        }));
+      }
+      return events;
+    }
+
+    return [];
+  }
+
+  /**
+   * 回复段里的 id 是内核原生 msgId，事件里的 message_id 是短 ID。
+   * 统一成短 ID，客户端拿事件里的 message_id 才能直接回发。
+   */
+  _mapReplyIds(event) {
+    if (!event || event.type !== "message" || !Array.isArray(event.message)) return event;
+    const map = this.eventTranslator?._msgIdMap;
+    if (!map) return event;
+    for (const seg of event.message) {
+      if (seg?.type === "reply" && seg.data?.message_id) {
+        const short = map.get(String(seg.data.message_id));
+        if (short !== undefined) seg.data.message_id = String(short);
+      }
+    }
+    return event;
   }
 
   _broadcast(event) {

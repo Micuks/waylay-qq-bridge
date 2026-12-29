@@ -55,6 +55,53 @@ function translateMessage(event, selfId) {
   return out;
 }
 
+// ---------------------------------------------------------------- channel
+
+/**
+ * 频道消息事件（message.channel）。
+ * 频道消息不经由 v11 EventTranslator（它只处理 chatType 1/2/100），
+ * 由适配器直接从内核原始消息构造，这里只负责整形。
+ */
+function channelMessageEvent({ time, selfId, messageId, segments, guildId, channelId, userId, sender = {} }) {
+  const message = v11MessageToV12(segments);
+  return {
+    id: eventId(),
+    time: Number(time) || Math.floor(Date.now() / 1000),
+    type: "message",
+    detail_type: "channel",
+    sub_type: "",
+    self: selfOf(selfId),
+    message_id: str(messageId),
+    message,
+    alt_message: altMessage(message),
+    guild_id: str(guildId),
+    channel_id: str(channelId),
+    user_id: str(userId),
+    [QQ + "sender"]: {
+      user_id: str(userId),
+      user_name: str(sender.nickname),
+      user_displayname: str(sender.card || sender.nickname),
+    },
+  };
+}
+
+/** 频道消息撤回（notice.channel_message_delete）。 */
+function channelMessageDeleteEvent({ time, selfId, messageId, guildId, channelId, userId, operatorId }) {
+  return {
+    id: eventId(),
+    time: Number(time) || Math.floor(Date.now() / 1000),
+    type: "notice",
+    detail_type: "channel_message_delete",
+    sub_type: "",
+    self: selfOf(selfId),
+    guild_id: str(guildId),
+    channel_id: str(channelId),
+    message_id: str(messageId),
+    user_id: str(userId),
+    operator_id: str(operatorId || userId),
+  };
+}
+
 // ---------------------------------------------------------------- notice
 
 function translateNotice(event, selfId) {
@@ -302,6 +349,8 @@ function v11EventToV12(event, selfId, options = {}) {
 
 module.exports = {
   v11EventToV12,
+  channelMessageEvent,
+  channelMessageDeleteEvent,
   statusUpdateEvent,
   v12VersionInfo,
   selfOf,

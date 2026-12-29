@@ -1,13 +1,14 @@
 "use strict";
 
 const { runAction } = require("../adapter-session");
-const { resolveRecallTarget } = require("../onebot/actions");
+const { sendMessage, resolveRecallTarget } = require("../onebot/actions");
 const {
   SegmentError,
   v12MessageToV11,
 } = require("./message");
 const { v12VersionInfo, selfOf } = require("./events");
 const { RTC, ApiError } = require("./errors");
+const guild = require("./guild");
 
 /**
  * OneBot v12 动作表（基础收发）。
@@ -203,6 +204,24 @@ actions.send_message = async (params, ctx) => {
   } else if (detailType === "private") {
     const userId = requireId(params, "user_id");
     result = await ctx.callV11("send_private_msg", { user_id: userId, message: segments });
+  } else if (detailType === "channel") {
+    // protocol 模式的 ProtocolSession 没有 chatType=3 的收发路由，会退化成好友消息；
+    // 路由接好前直接拒绝，避免发错地方。
+    guild.requireGuildService(ctx);
+    const guildId = requireId(params, "guild_id");
+    const channelId = requireId(params, "channel_id");
+    const peer = guild.channelPeer(guildId, channelId);
+    try {
+      result = await runAction(
+        ctx,
+        (p, bridgeCtx, eventTranslator) => sendMessage(peer, segments, bridgeCtx, eventTranslator, { strict: true }),
+        {}
+      );
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      // 平台明确拒绝（sendMsg result > 0）时按 34000 返回，保留拒绝原因
+      throw new ApiError(RTC.PLATFORM, e?.message || "发送频道消息被平台拒绝");
+    }
   } else {
     throw new ApiError(RTC.UNSUPPORTED_PARAM, `不支持的 detail_type: ${detailType}`);
   }
@@ -216,6 +235,14 @@ actions.send_message = async (params, ctx) => {
 async function recallMessage(params, bridge, eventTranslator) {
   const target = resolveRecallTarget(params, bridge, eventTranslator);
   if (!target) throw new ApiError(RTC.LOGIC, "消息不存在或不在缓存中，无法撤回");
+  if (target.peer.chatType === 3) {
+    // protocol 模式没有 chatType=3 的撤回路由，会退化成好友撤回，直接拒绝
+    let service = null;
+    try { service = bridge.session?.getGuildService?.(); } catch {}
+    if (!service) {
+      throw new ApiError(RTC.PLATFORM_UNAVAILABLE, "当前运行模式不支持频道消息撤回（GuildService 不可用）");
+    }
+  }
   try {
     const res = await bridge.session.getMsgService().recallMsg(target.peer, [target.msgId]);
     if (Number(res?.result)) throw new Error(res.errMsg || "平台拒绝撤回消息");
@@ -382,6 +409,80 @@ actions["qq.send_like"] = async (params, ctx) => {
     }
     return null;
   }, {});
+};
+
+// ---------------------------------------------------------------- guild / channel
+
+actions.get_guild_list = async (params, ctx) => guild.getGuildList(ctx);
+
+actions.get_guild_info = async (params, ctx) => {
+  const guildId = requireId(params, "guild_id");
+  return guild.getGuildInfo(ctx, guildId);
+};
+
+actions.set_guild_name = async (params, ctx) => {
+  const guildId = requireId(params, "guild_id");
+  const guildName = params?.guild_name;
+  if (typeof guildName !== "string" || !guildName.trim()) {
+    throw new ApiError(RTC.BAD_PARAM, "缺少参数 guild_name");
+  }
+  return guild.setGuildName(ctx, guildId, guildName);
+};
+
+actions.get_guild_member_list = async (params, ctx) => {
+  const guildId = requireId(params, "guild_id");
+  return guild.getGuildMemberList(ctx, guildId);
+};
+
+actions.get_guild_member_info = async (params, ctx) => {
+  const guildId = requireId(params, "guild_id");
+  const userId = requireId(params, "user_id");
+  return guild.getGuildMemberInfo(ctx, guildId, userId);
+};
+
+actions.leave_guild = async (params, ctx) => {
+  const guildId = requireId(params, "guild_id");
+  return guild.leaveGuild(ctx, guildId);
+};
+
+actions.get_channel_list = async (params, ctx) => {
+  const guildId = requireId(params, "guild_id");
+  return guild.getChannelList(ctx, guildId, Boolean(params?.joined_only));
+};
+
+actions.get_channel_info = async (params, ctx) => {
+  const guildId = requireId(params, "guild_id");
+  const channelId = requireId(params, "channel_id");
+  return guild.getChannelInfo(ctx, guildId, channelId);
+};
+
+actions.set_channel_name = async (params, ctx) => {
+  const guildId = requireId(params, "guild_id");
+  const channelId = requireId(params, "channel_id");
+  const channelName = params?.channel_name;
+  if (typeof channelName !== "string" || !channelName.trim()) {
+    throw new ApiError(RTC.BAD_PARAM, "缺少参数 channel_name");
+  }
+  return guild.setChannelName(ctx, guildId, channelId, channelName);
+};
+
+actions.get_channel_member_list = async (params, ctx) => {
+  const guildId = requireId(params, "guild_id");
+  const channelId = requireId(params, "channel_id");
+  return guild.getChannelMemberList(ctx, guildId, channelId);
+};
+
+actions.get_channel_member_info = async (params, ctx) => {
+  const guildId = requireId(params, "guild_id");
+  const channelId = requireId(params, "channel_id");
+  const userId = requireId(params, "user_id");
+  return guild.getChannelMemberInfo(ctx, guildId, channelId, userId);
+};
+
+actions.leave_channel = async (params, ctx) => {
+  const guildId = requireId(params, "guild_id");
+  const channelId = requireId(params, "channel_id");
+  return guild.leaveChannel(ctx, guildId, channelId);
 };
 
 // ---------------------------------------------------------------- dispatch
