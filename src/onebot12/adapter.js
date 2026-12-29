@@ -112,9 +112,10 @@ class OneBot12Adapter {
     return Boolean(this.selfId);
   }
 
-  _ctx() {
+  _ctx(transport = "http") {
     return {
       adapter: this,
+      transport,
       bridge: this.bridge,
       eventTranslator: this.eventTranslator,
       selfId: this.selfId,
@@ -422,7 +423,8 @@ class OneBot12Adapter {
       return;
     }
 
-    const response = await handleAction(request, this._ctx());
+    // 事件轮询只供 HTTP；WS 上调用会留下无人消费的等待者，直接拒绝
+    const response = await handleAction(request, this._ctx("ws"));
     sendWebSocket(ws, JSON.stringify(response, mapReplacer));
     if (response.retcode !== 0) {
       console.log(`[onebot12] -> ${request.action} failed (${response.retcode}): ${response.message}`);

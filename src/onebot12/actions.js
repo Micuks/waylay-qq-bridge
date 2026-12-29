@@ -85,6 +85,10 @@ actions.get_status = async (params, ctx) => {
 };
 
 actions.get_latest_events = async (params, ctx) => {
+  if (ctx?.transport === "ws") {
+    // 文档约定只供 HTTP 轮询；WS 调用会留下无人消费的等待者
+    throw new ApiError(RTC.UNSUPPORTED_ACTION, "get_latest_events 仅支持 HTTP 轮询");
+  }
   const limit = params?.limit === undefined ? 0 : params.limit;
   if (!Number.isInteger(limit) || limit < 0) {
     throw new ApiError(RTC.BAD_PARAM, "limit 必须是非负整数");

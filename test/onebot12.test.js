@@ -699,6 +699,23 @@ describe("onebot12 http transport", () => {
     assert.equal(req.resumed, 1);
   });
 
+  it("rejects get_latest_events over WS and keeps the event for HTTP", async () => {
+    const adapter = createAdapter();
+    const sent = [];
+    const ws = { readyState: 1, send: (payload) => sent.push(JSON.parse(payload)), close() {} };
+
+    await adapter._handleSocketMessage(ws, JSON.stringify({
+      action: "get_latest_events",
+      params: { timeout: 5 },
+    }));
+
+    assert.equal(sent[0].retcode, 10002);
+    assert.equal(adapter._eventWaiters.length, 0);
+
+    adapter._broadcast({ id: "evt2", type: "message", detail_type: "private" });
+    assert.deepEqual(adapter.takeEvents(0, 0).map((e) => e.id), ["evt2"]);
+  });
+
   it("does not expose an anonymous status endpoint", () => {
     const adapter = createAdapter({ token: "t" });
     const res = mockRes();

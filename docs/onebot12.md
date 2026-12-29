@@ -111,7 +111,7 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 - 鉴权与 WS 相同：`Authorization: Bearer <token>` 或 `?access_token=<token>`，失败返回 HTTP 401。
 - 请求体非法 JSON：读完请求体后返回 HTTP 200 + `retcode: 10001`；超过 8 MiB 返回 413。
 - 非 `POST` / `GET /file/` 的请求返回 405，不提供匿名状态入口。
-- `get_latest_events`：`limit` 为非负整数（0 = 取全部）；`timeout` 为非负整数，单位是**秒**，`timeout > 0` 时最多等待该秒数等首条事件；缓冲区由 `ONEBOT12_EVENT_BUFFER_SIZE` 控制（0 = 不限）。客户端断开时对应的等待者会被清理，事件留在缓冲区给下一次轮询。
+- `get_latest_events`：仅支持 HTTP 轮询（WS 上调用返回 `10002`）；`limit` 为非负整数（0 = 取全部）；`timeout` 为非负整数，单位是**秒**，`timeout > 0` 时最多等待该秒数等首条事件；缓冲区由 `ONEBOT12_EVENT_BUFFER_SIZE` 控制（0 = 不限）。客户端断开时对应的等待者会被清理，事件留在缓冲区给下一次轮询。
 - WS 连接会实时推送事件，同时事件也会进入缓冲区，供 HTTP 轮询读取。
 
 ## 消息段
