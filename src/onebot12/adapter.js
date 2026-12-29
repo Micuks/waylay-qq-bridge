@@ -13,6 +13,8 @@ const { v11EventToV12, statusUpdateEvent, v12VersionInfo } = require("./events")
 const { ReverseWsManager, serveMediaFile } = require("../onebot-common");
 
 const DEFAULT_HEARTBEAT_MS = 30000;
+const DEFAULT_REVERSE_RECONNECT_MS = 5000;
+const DEFAULT_EVENT_BUFFER = 1000;
 
 /**
  * 媒体代理基址只由第一个声明它的适配器设置。
@@ -20,8 +22,9 @@ const DEFAULT_HEARTBEAT_MS = 30000;
  * 返回是否由本次调用声明。
  */
 function claimProxyBase(config, bridge) {
-  if (config?.wsPort && !bridge?.onebotAdapter && !getFileProxyBase()) {
-    setFileProxyBase(`http://127.0.0.1:${config.wsPort}`);
+  const port = config?.wsPort || config?.httpPort;
+  if (port && !bridge?.onebotAdapter && !getFileProxyBase()) {
+    setFileProxyBase(`http://127.0.0.1:${port}`);
     return true;
   }
   return false;
@@ -70,6 +73,15 @@ class OneBot12Adapter {
 
     this.wsHttpServer = null;
     this.wss = null;
+    this.httpServer = null;
+
+    // HTTP 通信方式：get_latest_events 的事件缓冲
+    this._events = [];
+    this._eventWaiters = [];
+    this._eventBufferCap =
+      config?.eventBufferSize === undefined || config?.eventBufferSize === null
+        ? DEFAULT_EVENT_BUFFER
+        : Math.max(0, Number(config.eventBufferSize) || 0);
 
     this._heartbeatTimer = null;
     this._heartbeatIntervalMs =
@@ -100,9 +112,10 @@ class OneBot12Adapter {
     return Boolean(this.selfId);
   }
 
-  _ctx() {
+  _ctx(transport = "http") {
     return {
       adapter: this,
+      transport,
       bridge: this.bridge,
       eventTranslator: this.eventTranslator,
       selfId: this.selfId,
@@ -121,6 +134,9 @@ class OneBot12Adapter {
     claimProxyBase(this.config, this.bridge);
 
     if (this.config.wsPort) await this._startForwardWS();
+    if (this.config.httpPort && this.config.httpPort !== this.config.wsPort) {
+      await this._startHttpApi();
+    }
     this._startReverseWS();
 
     this._heartbeatTimer = setInterval(() => this._sendHeartbeat(), this._heartbeatIntervalMs);
@@ -136,6 +152,7 @@ class OneBot12Adapter {
     }
     this.memberPreload.reset();
     this.reverse.stop();
+    this._flushEventWaiters();
     for (const ws of this.forwardClients) {
       try { ws.close(); } catch {}
     }
@@ -149,6 +166,10 @@ class OneBot12Adapter {
       await new Promise((resolve) => this.wsHttpServer.close(() => resolve()));
       this.wsHttpServer = null;
     }
+    if (this.httpServer) {
+      await new Promise((resolve) => this.httpServer.close(() => resolve()));
+      this.httpServer = null;
+    }
   }
 
   resetSession() {
@@ -159,6 +180,8 @@ class OneBot12Adapter {
     this.eventTranslator = new EventTranslator(this.bridge, previous._msgIdCounter, {
       triggerDownloads: !this.bridge?.onebotAdapter,
     });
+    this._events = [];
+    this._flushEventWaiters();
   }
 
   /** Called by the bridge after a successful login. */
@@ -185,11 +208,105 @@ class OneBot12Adapter {
   }
 
   _httpHandler(req, res) {
-    if (req.method === "GET" && req.url.startsWith("/file/")) {
+    let url;
+    try { url = new URL(req.url, "http://localhost"); }
+    catch { url = new URL("http://localhost/"); }
+
+    if (req.method === "GET" && url.pathname.startsWith("/file/")) {
       return this._serveFile(req, res);
     }
+
+    if (req.method === "POST") {
+      const rawPath = (url.pathname || "/").replace(/\/+$/, "");
+      const forcedAction = rawPath && rawPath !== "" ? rawPath.slice(1) : "";
+      return this._serveActionRequest(req, res, url, forcedAction);
+    }
+
     res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Method Not Allowed");
+  }
+
+  _readBody(req, limit = 8 * 1024 * 1024) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      let overflow = false;
+      const onData = (chunk) => {
+        if (overflow) return;
+        size += chunk.length;
+        if (size > limit) {
+          overflow = true;
+          const err = new Error("请求体过大");
+          err.statusCode = 413;
+          // 先停下读取，让调用方能把 413 写回去；直接 destroy 会让客户端收到 ECONNRESET
+          req.pause?.();
+          req.removeListener("data", onData);
+          reject(err);
+          return;
+        }
+        chunks.push(chunk);
+      };
+      req.on("data", onData);
+      req.on("end", () => { if (!overflow) resolve(Buffer.concat(chunks).toString("utf8")); });
+      req.on("error", (e) => { if (!overflow) reject(e); });
+    });
+  }
+
+  async _serveActionRequest(req, res, url, forcedAction) {
+    if (!this._authorized(req, url)) {
+      res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message: "Unauthorized" }));
+    }
+
+    const contentType = String(req.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (contentType !== "application/json") {
+      // 只实现 JSON；msgpack 与其它类型按规范返回 415
+      res.writeHead(415, { "Content-Type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({
+        status: "failed", retcode: 10001, data: null,
+        message: "仅支持 Content-Type: application/json",
+      }));
+    }
+
+    // 客户端断开时取消长轮询等待者，避免事件被死连接吃掉
+    const controller = new AbortController();
+    const onClose = () => { if (!res.writableEnded) controller.abort(); };
+    // req 的 "close" 在请求体读完后也会触发，用 "aborted" 区分真正的客户端断开
+    req.on("aborted", onClose);
+    res.on("close", onClose);
+
+    let body;
+    try {
+      body = await this._readBody(req);
+    } catch (e) {
+      const status = e.statusCode === 413 ? 413 : 400;
+      if (!res.writableEnded) {
+        res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message: e.message }));
+      }
+      if (status === 413) req.resume?.();
+      return;
+    }
+
+    let request;
+    try {
+      const parsed = body ? JSON.parse(body) : {};
+      request = forcedAction
+        ? { action: forcedAction, params: parsed && typeof parsed === "object" ? parsed : {} }
+        : parsed;
+    } catch {
+      // 请求体读完后按规范返回 200 + 非零 retcode
+      if (!res.writableEnded) {
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message: "请求体不是合法 JSON" }));
+      }
+      return;
+    }
+
+    const response = await handleAction(request, { ...this._ctx(), signal: controller.signal });
+    if (res.writableEnded) return;
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify(response, mapReplacer));
   }
 
   // ---- Forward WebSocket ----
@@ -250,6 +367,21 @@ class OneBot12Adapter {
     });
   }
 
+  async _startHttpApi() {
+    this.httpServer = http.createServer((req, res) => this._httpHandler(req, res));
+    return new Promise((resolve, reject) => {
+      this.httpServer.listen(
+        this.config.httpPort,
+        this.config.httpHost || this.config.wsHost || "0.0.0.0",
+        () => {
+          console.log(`[onebot12] HTTP API listening on ${this.config.httpHost || this.config.wsHost || "0.0.0.0"}:${this.config.httpPort}`);
+          resolve();
+        }
+      );
+      this.httpServer.on("error", reject);
+    });
+  }
+
   // ---- Reverse WebSocket ----
 
   /** 反向连接入口：生命周期由共用管理器负责，握手头由本适配器提供 */
@@ -291,7 +423,8 @@ class OneBot12Adapter {
       return;
     }
 
-    const response = await handleAction(request, this._ctx());
+    // 事件轮询只供 HTTP；WS 上调用会留下无人消费的等待者，直接拒绝
+    const response = await handleAction(request, this._ctx("ws"));
     sendWebSocket(ws, JSON.stringify(response, mapReplacer));
     if (response.retcode !== 0) {
       console.log(`[onebot12] -> ${request.action} failed (${response.retcode}): ${response.message}`);
@@ -326,6 +459,53 @@ class OneBot12Adapter {
     const payload = JSON.stringify(event, mapReplacer);
     for (const ws of this.forwardClients) sendWebSocket(ws, payload);
     for (const ws of this.reverse.clients.values()) sendWebSocket(ws, payload);
+    this._bufferEvent(event);
+  }
+
+  _bufferEvent(event) {
+    this._events.push(event);
+    if (this._eventBufferCap > 0 && this._events.length > this._eventBufferCap) {
+      this._events.splice(0, this._events.length - this._eventBufferCap);
+    }
+    this._flushEventWaiters();
+  }
+
+  _flushEventWaiters() {
+    if (!this._eventWaiters.length) return;
+    const waiters = this._eventWaiters;
+    this._eventWaiters = [];
+    for (const wake of waiters) {
+      try { wake(); } catch {}
+    }
+  }
+
+  /**
+   * Drain buffered events for get_latest_events.
+   * limit = 0 表示取全部；timeout 等待首条事件最多 N 毫秒。
+   */
+  takeEvents(limit = 0, timeout = 0, signal) {
+    const take = () => {
+      const n = limit > 0 ? Math.min(limit, this._events.length) : this._events.length;
+      return this._events.splice(0, n);
+    };
+
+    if (signal?.aborted) return [];
+    if (this._events.length > 0 || timeout <= 0) return take();
+
+    return new Promise((resolve) => {
+      let timer;
+      const cleanup = () => {
+        clearTimeout(timer);
+        const idx = this._eventWaiters.indexOf(finish);
+        if (idx >= 0) this._eventWaiters.splice(idx, 1);
+        signal?.removeEventListener?.("abort", onAbort);
+      };
+      const finish = () => { cleanup(); resolve(take()); };
+      const onAbort = () => { cleanup(); resolve([]); };
+      timer = setTimeout(finish, Math.min(timeout, 60000));
+      this._eventWaiters.push(finish);
+      signal?.addEventListener?.("abort", onAbort, { once: true });
+    });
   }
 
   // ---- meta events ----
@@ -353,7 +533,7 @@ class OneBot12Adapter {
     };
     const payload = JSON.stringify(event);
     for (const ws of this.forwardClients) sendWebSocket(ws, payload);
-    for (const ws of this.reverseClients.values()) sendWebSocket(ws, payload);
+    for (const ws of this.reverse.clients.values()) sendWebSocket(ws, payload);
   }
 }
 
