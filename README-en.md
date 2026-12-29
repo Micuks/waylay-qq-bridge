@@ -444,7 +444,7 @@ node src/index.js --mode=protocol
 - Forward WS: `ws://host:3002/`, with the `/file/` media proxy and the HTTP action endpoint (`POST /`) on the same port
 - Reverse WS: sends `X-Self-ID`, `X-Client-Role: Universal`, `Authorization: Bearer <token>`
 
-Covers basic send/receive only: `send_message`, `delete_message`, `get_self_info`, `get_user_info`, `get_friend_list`, `get_group_*`, `set_group_name`, `leave_group`, plus message / notice / request events and `meta.connect` / `meta.heartbeat` / `meta.status_update`. Channels, HTTP polling and `qq.` extension actions follow as separate changes. See [docs/onebot12.md](docs/onebot12.md) for the full mapping.
+Supports `send_message`, `delete_message`, `get_self_info`, `get_user_info`, `get_friend_list`, `get_group_*`, `set_group_name`, `leave_group`, plus message / notice / request events and `meta.connect` / `meta.heartbeat` / `meta.status_update`. Also supports HTTP polling and `qq.`-prefixed extension actions (member card, admin, mute, kick, nudge, like). See [docs/onebot12.md](docs/onebot12.md) for the full mapping.
 
 ## Milky Protocol
 

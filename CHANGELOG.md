@@ -8,7 +8,8 @@
 
 - 新增 OneBot v12（OneBot 12 标准候选）适配器 `src/onebot12/`：复用 v11 内核与事件翻译器，在协议层完成 v12 ↔ v11 的消息段、事件、动作转换。支持正向 WS（同端口附带 `/file/` 媒体代理与 HTTP 动作接口）、反向 WS、`access_token` 鉴权，以及 `meta.connect` / `meta.heartbeat` / `meta.status_update` 元事件。
 - 新增 OneBot v12 HTTP 通信方式：`POST /` 与 `POST /<action>`、`access_token` 鉴权、`get_latest_events` 事件轮询与事件缓冲（`ONEBOT12_EVENT_BUFFER_SIZE`），并支持独立 HTTP 端口（`ONEBOT12_HTTP_PORT` / `ONEBOT12_HTTP_HOST`）。
-- 标准动作 `send_message` / `delete_message` / `get_self_info` / `get_user_info` / `get_friend_list` / `get_group_*` / `set_group_name` / `leave_group` / `get_version` / `get_status`。新增环境变量 `ONEBOT12_WS_PORT` / `ONEBOT12_WS_HOST` / `ONEBOT12_WS_REVERSE_URLS` / `ONEBOT12_TOKEN` / `ONEBOT12_HTTP_PORT` / `ONEBOT12_HTTP_HOST` / `ONEBOT12_HEARTBEAT_INTERVAL_MS` / `ONEBOT12_EVENT_BUFFER_SIZE`，`/api/status` 同步暴露 v12 适配器连接数。频道与 `qq.` 扩展动作留作后续独立改动。
+- 标准动作 `send_message` / `delete_message` / `get_self_info` / `get_user_info` / `get_friend_list` / `get_group_*` / `set_group_name` / `leave_group` / `get_version` / `get_status`。新增环境变量 `ONEBOT12_WS_PORT` / `ONEBOT12_WS_HOST` / `ONEBOT12_WS_REVERSE_URLS` / `ONEBOT12_TOKEN` / `ONEBOT12_HTTP_PORT` / `ONEBOT12_HTTP_HOST` / `ONEBOT12_HEARTBEAT_INTERVAL_MS` / `ONEBOT12_EVENT_BUFFER_SIZE`，`/api/status` 同步暴露 v12 适配器连接数。频道留作后续独立改动。
+- 新增 `qq.` 前缀扩展动作：群名片、管理员、单人/全员禁言、踢人、戳一戳、点赞；带前缀与不带前缀两种写法均可。
 
 ### 变更
 

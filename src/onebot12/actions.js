@@ -32,6 +32,12 @@ function requireId(params, key, label) {
   return str(raw).trim();
 }
 
+function optionalId(params, key) {
+  const raw = params?.[key];
+  if (raw === undefined || raw === null || str(raw).trim() === "") return "";
+  return str(raw).trim();
+}
+
 function requireMessage(params) {
   if (params?.message === undefined || params?.message === null) {
     throw new ApiError(RTC.BAD_PARAM, "缺少参数 message");
@@ -224,6 +230,160 @@ actions.delete_message = async (params, ctx) => {
   return runAction(ctx.adapter, recallMessage, { message_id });
 };
 
+// ---------------------------------------------------------------- QQ 扩展动作
+
+/** 平台返回 { result: 非 0, errMsg } 视为拒绝，v12 统一报 34000。 */
+function assertPlatformResult(result, label) {
+  if (result && typeof result === "object" && result.result !== undefined && Number(result.result) !== 0) {
+    throw new ApiError(RTC.PLATFORM, result.errMsg || result.message || `${label} 被平台拒绝`);
+  }
+  return result;
+}
+
+async function callGroupService(ctx, label, fn) {
+  return runAction(ctx.adapter, async (p, bridge) => {
+    let result;
+    try {
+      result = await fn(bridge.session.getGroupService());
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      throw new ApiError(RTC.PLATFORM, e?.message || `${label} 被平台拒绝`);
+    }
+    return assertPlatformResult(result, label);
+  }, {});
+}
+
+actions["qq.set_group_member_card"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  const card = params?.card;
+  // 漏传 card 会被内核当成空串清空名片，必须显式传（空字符串表示清空）
+  if (typeof card !== "string") {
+    throw new ApiError(RTC.BAD_PARAM, "缺少参数 card（清空请显式传空字符串）");
+  }
+  await callGroupService(ctx, "设置名片", (service) =>
+    service.modifyMemberCardName(String(groupId), String(userId), card));
+  return null;
+};
+
+actions["qq.set_group_member_admin"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  const enable = params?.enable;
+  if (typeof enable !== "boolean") throw new ApiError(RTC.BAD_PARAM, "enable 必须是布尔值");
+
+  // 直接走内核调用并检查 result：v11 handler 会忽略平台返回的失败结果
+  return runAction(ctx.adapter, async (p, bridge) => {
+    let result;
+    try {
+      result = await bridge.session.getGroupService().setMemberRole(String(groupId), String(userId), enable ? 3 : 2);
+    } catch (e) {
+      throw new ApiError(RTC.PLATFORM, e?.message || "设置管理员被平台拒绝");
+    }
+    if (result && typeof result === "object" && result.result !== undefined && Number(result.result) !== 0) {
+      throw new ApiError(RTC.PLATFORM, result.errMsg || "设置管理员被平台拒绝");
+    }
+    return null;
+  }, {});
+};
+
+actions["qq.set_group_member_mute"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  // 缺省 0 会被内核当成解禁，必须要求显式传非负整数（0 表示解除）
+  const duration = params?.duration;
+  if (duration === undefined || duration === null) {
+    throw new ApiError(RTC.BAD_PARAM, "缺少参数 duration");
+  }
+  if (!Number.isInteger(duration) || duration < 0) {
+    throw new ApiError(RTC.BAD_PARAM, "duration 必须是非负整数（秒）");
+  }
+  await callGroupService(ctx, "设置禁言", (service) =>
+    service.setMemberShutUp(String(groupId), [{ uid: String(userId), timeStamp: duration }]));
+  return null;
+};
+
+actions["qq.set_group_whole_mute"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const duration = params?.duration;
+  if (duration === undefined || duration === null) {
+    throw new ApiError(RTC.BAD_PARAM, "缺少参数 duration");
+  }
+  if (!Number.isInteger(duration) || duration < 0) {
+    throw new ApiError(RTC.BAD_PARAM, "duration 必须是非负整数（秒）");
+  }
+  await callGroupService(ctx, "设置全员禁言", (service) =>
+    service.setGroupShutUp(String(groupId), duration > 0));
+  return null;
+};
+
+actions["qq.kick_group_member"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  const reject = params?.reject_add_request;
+  // 字符串 "false" 会被 Boolean() 当成 true，必须要求真正的布尔值
+  if (reject !== undefined && typeof reject !== "boolean") {
+    throw new ApiError(RTC.BAD_PARAM, "reject_add_request 必须是布尔值");
+  }
+  await callGroupService(ctx, "踢出成员", (service) =>
+    service.kickMember(String(groupId), [String(userId)], reject === true));
+  return null;
+};
+
+actions["qq.send_nudge"] = async (params, ctx) => {
+  const groupId = optionalId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  const targetId = optionalId(params, "target_id") || userId;
+  if (groupId) {
+    await ctx.callV11("group_poke", { group_id: groupId, user_id: targetId });
+  } else {
+    await ctx.callV11("friend_poke", { user_id: targetId });
+  }
+  return null;
+};
+
+actions["qq.get_group_msg_history"] = async () => {
+  // v11 侧只是固定返回空数组的桩，v12 不假装成功
+  throw new ApiError(RTC.UNSUPPORTED_ACTION, "qq.get_group_msg_history 暂不支持");
+};
+
+actions["qq.send_like"] = async (params, ctx) => {
+  const userId = requireId(params, "user_id");
+  const times = params?.times === undefined ? 10 : params.times;
+  if (!Number.isInteger(times) || times < 1) {
+    throw new ApiError(RTC.BAD_PARAM, "times 必须是正整数");
+  }
+
+  // v11 handler 会吞掉平台错误，这里直接调用并检查结果
+  return runAction(ctx.adapter, async (p, bridge, eventTranslator) => {
+    let uid = eventTranslator.getUidByUin(userId);
+    if (!uid) {
+      try {
+        const r = await bridge.session.getProfileService().getUidByUin("FriendsServiceImpl", [userId]);
+        uid = r?.uidInfo?.get(userId);
+        if (uid) eventTranslator.recordUinUid(userId, uid);
+      } catch {}
+    }
+    if (!uid) throw new ApiError(RTC.LOGIC, `无法解析用户 UID: ${userId}`);
+
+    let result;
+    try {
+      result = await bridge.session.getProfileLikeService().setBuddyProfileLike({
+        friendUid: uid,
+        sourceId: 71,
+        doLikeCount: Math.min(times, 20),
+        doLikeTollCount: 0,
+      });
+    } catch (e) {
+      throw new ApiError(RTC.PLATFORM, e?.message || "点赞被平台拒绝");
+    }
+    if (result && typeof result === "object" && result.result !== undefined && Number(result.result) !== 0) {
+      throw new ApiError(RTC.PLATFORM, result.errMsg || "点赞被平台拒绝");
+    }
+    return null;
+  }, {});
+};
+
 // ---------------------------------------------------------------- dispatch
 
 /** 执行动作请求体 { action, params, echo }。 */
@@ -254,7 +414,13 @@ async function handleAction(request, ctx) {
     }
   }
 
-  const handler = Object.hasOwn(actions, name) ? actions[name] : null;
+  // 扩展动作同时接受带 qq. 前缀和不带前缀的写法
+  const resolved = Object.hasOwn(actions, name)
+    ? name
+    : Object.hasOwn(actions, "qq." + name)
+      ? "qq." + name
+      : "";
+  const handler = resolved ? actions[resolved] : null;
   if (!handler) {
     return reply("failed", RTC.UNSUPPORTED_ACTION, null, `不支持的动作: ${name}`);
   }

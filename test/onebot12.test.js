@@ -723,3 +723,162 @@ describe("onebot12 http transport", () => {
     assert.equal(res.statusCode, 405);
   });
 });
+
+// ---------------------------------------------------------------- qq extensions
+
+describe("onebot12 qq extension actions", () => {
+  it("maps mute and kick onto the group service", async () => {
+    const calls = [];
+    const adapter = createAdapter();
+    const ctx = adapter._ctx();
+    ctx.bridge.session = {
+      getGroupService: () => ({
+        setMemberShutUp: async (...args) => { calls.push(["mute", ...args]); return { result: 0 }; },
+        kickMember: async (...args) => { calls.push(["kick", ...args]); return { result: 0 }; },
+      }),
+    };
+
+    const mute = await handleAction({
+      action: "set_group_member_mute",
+      params: { group_id: "555", user_id: "777", duration: 60 },
+    }, ctx);
+    assert.equal(mute.status, "ok");
+    assert.deepEqual(calls[0], ["mute", "555", [{ uid: "777", timeStamp: 60 }]]);
+
+    await handleAction({
+      action: "qq.kick_group_member",
+      params: { group_id: "555", user_id: "777", reject_add_request: true },
+    }, ctx);
+    assert.deepEqual(calls[1], ["kick", "555", ["777"], true]);
+  });
+
+  it("keeps explicit false and zero semantics", async () => {
+    const calls = [];
+    const adapter = createAdapter();
+    const ctx = adapter._ctx();
+    ctx.bridge.session = {
+      getGroupService: () => ({
+        setMemberShutUp: async (...args) => { calls.push(["mute", ...args]); return { result: 0 }; },
+        setGroupShutUp: async (...args) => { calls.push(["whole", ...args]); return { result: 0 }; },
+        kickMember: async (...args) => { calls.push(["kick", ...args]); return { result: 0 }; },
+      }),
+    };
+
+    await handleAction({
+      action: "qq.set_group_member_mute",
+      params: { group_id: "1", user_id: "2", duration: 0 },
+    }, ctx);
+    assert.deepEqual(calls[0], ["mute", "1", [{ uid: "2", timeStamp: 0 }]]);
+
+    await handleAction({ action: "qq.set_group_whole_mute", params: { group_id: "1", duration: 0 } }, ctx);
+    assert.deepEqual(calls[1], ["whole", "1", false]);
+
+    await handleAction({
+      action: "qq.kick_group_member",
+      params: { group_id: "1", user_id: "2", reject_add_request: false },
+    }, ctx);
+    assert.deepEqual(calls[2], ["kick", "1", ["2"], false]);
+  });
+
+  it("requires card but allows an explicit empty string", async () => {
+    const calls = [];
+    const adapter = createAdapter();
+    const ctx = adapter._ctx();
+    ctx.bridge.session = {
+      getGroupService: () => ({
+        modifyMemberCardName: async (...args) => { calls.push(args); return { result: 0 }; },
+      }),
+    };
+
+    const missing = await handleAction({
+      action: "qq.set_group_member_card",
+      params: { group_id: "555", user_id: "777" },
+    }, ctx);
+    assert.equal(missing.retcode, 10003);
+    assert.equal(calls.length, 0);
+
+    const clear = await handleAction({
+      action: "qq.set_group_member_card",
+      params: { group_id: "555", user_id: "777", card: "" },
+    }, ctx);
+    assert.equal(clear.status, "ok");
+    assert.deepEqual(calls[0], ["555", "777", ""]);
+  });
+
+  it("returns 34000 when the group service rejects a write", async () => {
+    const cases = [
+      ["qq.set_group_member_card", { group_id: "1", user_id: "2", card: "x" }, "modifyMemberCardName"],
+      ["qq.set_group_member_mute", { group_id: "1", user_id: "2", duration: 10 }, "setMemberShutUp"],
+      ["qq.set_group_whole_mute", { group_id: "1", duration: 10 }, "setGroupShutUp"],
+      ["qq.kick_group_member", { group_id: "1", user_id: "2" }, "kickMember"],
+    ];
+    for (const [action, params, method] of cases) {
+      const adapter = createAdapter();
+      const ctx = adapter._ctx();
+      ctx.bridge.session = {
+        getGroupService: () => ({ [method]: async () => ({ result: 1, errMsg: "denied" }) }),
+      };
+      const res = await handleAction({ action, params }, ctx);
+      assert.equal(res.retcode, 34000, action);
+      assert.match(res.message, /denied/, action);
+    }
+  });
+
+  it("routes nudge to group or friend poke", async () => {
+    const groupCtx = createCtx();
+    await handleAction({ action: "qq.send_nudge", params: { group_id: "555", user_id: "777" } }, groupCtx);
+    assert.equal(groupCtx.calls[0].name, "group_poke");
+    assert.equal(groupCtx.calls[0].params.user_id, "777");
+
+    const friendCtx = createCtx();
+    await handleAction({ action: "qq.send_nudge", params: { user_id: "777" } }, friendCtx);
+    assert.equal(friendCtx.calls[0].name, "friend_poke");
+  });
+
+  it("surfaces platform rejection for admin and like", async () => {
+    const adminCtx = createAdapter()._ctx();
+    adminCtx.bridge.session = {
+      getGroupService: () => ({ setMemberRole: async () => ({ result: 1, errMsg: "denied" }) }),
+    };
+    const admin = await handleAction({
+      action: "qq.set_group_member_admin",
+      params: { group_id: "1", user_id: "2", enable: true },
+    }, adminCtx);
+    assert.equal(admin.retcode, 34000);
+    assert.match(admin.message, /denied/);
+
+    const likeCtx = createAdapter()._ctx();
+    likeCtx.bridge.session = {
+      getProfileService: () => ({ getUidByUin: async () => ({ uidInfo: new Map([["777", "u_777"]]) }) }),
+      getProfileLikeService: () => ({ setBuddyProfileLike: async () => { throw new Error("platform denied"); } }),
+    };
+    const like = await handleAction({ action: "qq.send_like", params: { user_id: "777" } }, likeCtx);
+    assert.equal(like.retcode, 34000);
+    assert.match(like.message, /platform denied/);
+  });
+
+  it("defaults send_like times to 10 and caps at 20", async () => {
+    const captured = [];
+    const ctx = createAdapter()._ctx();
+    ctx.bridge.session = {
+      getProfileService: () => ({ getUidByUin: async () => ({ uidInfo: new Map([["777", "u_777"]]) }) }),
+      getProfileLikeService: () => ({
+        setBuddyProfileLike: async (args) => { captured.push(args.doLikeCount); return { result: 0 }; },
+      }),
+    };
+
+    assert.equal((await handleAction({ action: "qq.send_like", params: { user_id: "777" } }, ctx)).status, "ok");
+    assert.equal((await handleAction({ action: "qq.send_like", params: { user_id: "777", times: 99 } }, ctx)).status, "ok");
+    assert.deepEqual(captured, [10, 20]);
+
+    const bad = await handleAction({ action: "qq.send_like", params: { user_id: "777", times: 0 } }, ctx);
+    assert.equal(bad.retcode, 10003);
+  });
+
+  it("reports unsupported group history instead of ok []", async () => {
+    const res = await handleAction({ action: "qq.get_group_msg_history", params: { group_id: "555" } }, createCtx());
+    assert.equal(res.status, "failed");
+    assert.equal(res.retcode, 10002);
+    assert.match(res.message, /暂不支持/);
+  });
+});
