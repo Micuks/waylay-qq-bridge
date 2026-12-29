@@ -192,12 +192,17 @@ async function getGuildInfo(ctx, guildId) {
   throw new ApiError(RTC.LOGIC, `群组不存在或不可见: ${guildId}`);
 }
 
-async function setGuildName(ctx, guildId, guildName) {
-  assertOnline(ctx, "set_guild_name");
+async function writeGuild(ctx, action, methods, args) {
+  assertOnline(ctx, action);
   const epoch = sessionEpoch(ctx);
-  await callService(ctx, ["setGuildName", "modifyGuildName"], [guildId, guildName], "GuildService.setGuildName");
-  assertSession(ctx, epoch, "set_guild_name");
+  await callService(ctx, methods, args, "GuildService." + methods[0]);
+  assertSession(ctx, epoch, action);
   return null;
+}
+
+async function setGuildName(ctx, guildId, guildName) {
+  return writeGuild(ctx, "set_guild_name", ["setGuildName", "modifyGuildName"],
+    [guildId, guildName]);
 }
 
 async function collectGuildMembers(ctx, guildId) {
@@ -254,11 +259,8 @@ async function getGuildMemberInfo(ctx, guildId, userId) {
 }
 
 async function leaveGuild(ctx, guildId) {
-  assertOnline(ctx, "leave_guild");
-  const epoch = sessionEpoch(ctx);
-  await callService(ctx, ["quitGuild", "leaveGuild"], [guildId], "GuildService.quitGuild");
-  assertSession(ctx, epoch, "leave_guild");
-  return null;
+  return writeGuild(ctx, "leave_guild", ["quitGuild", "leaveGuild"],
+    [guildId]);
 }
 
 // ---------------------------------------------------------------- channel
@@ -297,16 +299,8 @@ async function getChannelInfo(ctx, guildId, channelId) {
 }
 
 async function setChannelName(ctx, guildId, channelId, channelName) {
-  assertOnline(ctx, "set_channel_name");
-  const epoch = sessionEpoch(ctx);
-  await callService(
-    ctx,
-    ["setChannelName", "modifyChannelName"],
-    [guildId, channelId, channelName],
-    "GuildService.setChannelName"
-  );
-  assertSession(ctx, epoch, "set_channel_name");
-  return null;
+  return writeGuild(ctx, "set_channel_name", ["setChannelName", "modifyChannelName"],
+    [guildId, channelId, channelName]);
 }
 
 async function getChannelMemberList(ctx, guildId, channelId) {
@@ -331,11 +325,8 @@ async function getChannelMemberInfo(ctx, guildId, channelId, userId) {
 }
 
 async function leaveChannel(ctx, guildId, channelId) {
-  assertOnline(ctx, "leave_channel");
-  const epoch = sessionEpoch(ctx);
-  await callService(ctx, ["quitChannel", "leaveChannel"], [guildId, channelId], "GuildService.quitChannel");
-  assertSession(ctx, epoch, "leave_channel");
-  return null;
+  return writeGuild(ctx, "leave_channel", ["quitChannel", "leaveChannel"],
+    [guildId, channelId]);
 }
 
 /** 频道消息 peer：NTQQ 用 chatType=3 表示 guild channel。 */

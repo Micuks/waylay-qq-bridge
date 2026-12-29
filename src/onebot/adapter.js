@@ -1,6 +1,6 @@
 "use strict";
 
-const { WebSocketServer, WebSocket } = require("ws");
+const { WebSocketServer } = require("ws");
 const { mapReplacer, sendWebSocket } = require("../transport");
 const http = require("http");
 const { handlers } = require("./actions");
@@ -8,7 +8,7 @@ const { runAction, GroupMemberPreload } = require("../adapter-session");
 const { EventTranslator } = require("./events");
 const { setFileProxyBase, getImageFilePath } = require("./message");
 const { VERSION } = require("../version");
-const { ReverseWsManager, serveMediaFile } = require("../onebot-common");
+const { OneBotTransport, serveMediaFile } = require("../onebot-common");
 
 /**
  * OneBot v11 adapter.
@@ -20,48 +20,15 @@ const { ReverseWsManager, serveMediaFile } = require("../onebot-common");
  * 反向连接生命周期、正向客户端集合与 /file/ 媒体代理由 src/onebot-common 提供，
  * 与 OneBot v12 适配器共用；本文件只保留 v11 自己的握手头与事件格式。
  */
-class OneBotAdapter {
+class OneBotAdapter extends OneBotTransport {
   constructor(config, bridge) {
-    this.config = config;
-    this.bridge = bridge;
-    this.eventTranslator = new EventTranslator(bridge);
-    this.memberPreload = new GroupMemberPreload(this, "preload_");
-
-    // Forward WS server
-    this.httpServer = null;
-    this.wss = null;
-    this.forwardClients = new Set();
-
-    // Reverse WS connections（与 v12 共用的连接管理器）
-    this.reverse = new ReverseWsManager({
-      getIdentity: () => this._getReverseIdentity(),
-      getUrls: () => this.config.wsReverseUrls || [],
-      buildHandshake: (selfId) => {
-        const headers = {
-          "X-Self-ID": selfId,
-          "X-Client-Role": "Universal",
-        };
-        if (this.config.token) headers.Authorization = `Bearer ${this.config.token}`;
-        return { headers };
-      },
-      createSocket: (url, handshake) => new WebSocket(url, { headers: handshake.headers }),
+    super(config, bridge, {
+      logPrefix: "[onebot]",
       onOpen: (ws) => this._sendLifecycle(ws),
       onMessage: (ws, raw) => this._handleMessage(ws, raw),
-      reconnectDelayMs: config?.wsReverseReconnectMs,
-      logPrefix: "[onebot]",
     });
-
-    // Heartbeat
-    this._heartbeatTimer = null;
-  }
-
-  // 供 /api/status 与既有调用方读取，语义与原来的 Map 一致
-  get reverseClients() {
-    return this.reverse.clients;
-  }
-
-  get reverseConnecting() {
-    return this.reverse.connecting;
+    this.eventTranslator = new EventTranslator(bridge);
+    this.memberPreload = new GroupMemberPreload(this, "preload_");
   }
 
   async start() {
@@ -112,52 +79,15 @@ class OneBotAdapter {
         }
       }
 
-      console.log("[onebot] Forward WS client connected");
-      this.forwardClients.add(ws);
-
-      ws.on("message", (raw) => this._handleMessage(ws, raw));
-      ws.on("close", () => {
-        console.log("[onebot] Forward WS client disconnected");
-        this.forwardClients.delete(ws);
-      });
-      ws.on("error", (e) => {
-        console.error("[onebot] Forward WS error:", e.message);
-        this.forwardClients.delete(ws);
-      });
-
-      // Send lifecycle event
-      this._sendLifecycle(ws);
+      this._acceptForward(ws);
     });
-
-    return new Promise((resolve, reject) => {
-      this.httpServer.listen(this.config.wsPort, this.config.wsHost || "0.0.0.0", () => {
-        console.log(`[onebot] Forward WS listening on ${this.config.wsHost || "0.0.0.0"}:${this.config.wsPort}`);
-        resolve();
-      });
-      this.httpServer.on("error", reject);
-    });
+    return this._listen(this.httpServer, this.config.wsPort, this.config.wsHost || "0.0.0.0");
   }
 
   /** Serve a cached image file by key (md5.ext), waiting for NTQQ download if needed */
   async _serveFile(req, res) {
     // v11 保持原有行为：查询串参与 key 计算
     return serveMediaFile(req, res, { getFilePath: getImageFilePath, stripQuery: false });
-  }
-
-  // ---- Reverse WebSocket Client ----
-
-  /** 反向连接入口：生命周期由共用管理器负责，握手头由本适配器提供 */
-  _startReverseWS() {
-    return this.reverse.start();
-  }
-
-  _getReverseIdentity() {
-    const rawUin = this.bridge.eventUin ?? this.bridge.selfInfo?.uin ?? "";
-    const selfId = String(rawUin || "").trim();
-    const online = typeof this.bridge.isOnline === "function"
-      ? this.bridge.isOnline()
-      : Boolean(selfId);
-    return { online, selfId };
   }
 
   // ---- Message handling ----
@@ -215,23 +145,20 @@ class OneBotAdapter {
     }
   }
 
-  _broadcast(event) {
-    const payload = JSON.stringify(event, mapReplacer);
-    for (const ws of this.forwardClients) sendWebSocket(ws, payload);
-    for (const ws of this.reverse.clients.values()) sendWebSocket(ws, payload);
-  }
-
   // ---- Lifecycle / Heartbeat ----
 
-  _sendLifecycle(ws) {
-    const event = {
+  _lifecycleEvent() {
+    return {
       time: Math.floor(Date.now() / 1000),
-      self_id: Number(this.bridge.eventUin ?? this.bridge.selfInfo.uin) || 0,
+      self_id: Number(this.bridge.eventUin ?? this.bridge.selfInfo?.uin) || 0,
       post_type: "meta_event",
       meta_event_type: "lifecycle",
       sub_type: "connect",
     };
-    sendWebSocket(ws, JSON.stringify(event));
+  }
+
+  _sendLifecycle(ws) {
+    sendWebSocket(ws, JSON.stringify(this._lifecycleEvent()));
   }
 
   _sendHeartbeat() {
@@ -255,14 +182,7 @@ class OneBotAdapter {
   /** Re-send lifecycle to all connections and start reverse WS (called after login success) */
   notifyLogin() {
     this._startReverseWS();
-    const event = {
-      time: Math.floor(Date.now() / 1000),
-      self_id: Number(this.bridge.eventUin ?? this.bridge.selfInfo?.uin) || 0,
-      post_type: "meta_event",
-      meta_event_type: "lifecycle",
-      sub_type: "connect",
-    };
-    this._broadcast(event);
+    this._broadcast(this._lifecycleEvent());
     this.memberPreload.schedule();
   }
 
@@ -281,18 +201,7 @@ class OneBotAdapter {
       this._heartbeatTimer = null;
     }
     this.memberPreload.reset();
-    for (const ws of this.forwardClients) {
-      try { ws.close(); } catch {}
-    }
-    this.forwardClients.clear();
-    if (this.wss) {
-      await new Promise((resolve) => this.wss.close(() => resolve()));
-      this.wss = null;
-    }
-    if (this.httpServer) {
-      await new Promise((resolve) => this.httpServer.close(() => resolve()));
-      this.httpServer = null;
-    }
+    await this._closeForward();
   }
 }
 

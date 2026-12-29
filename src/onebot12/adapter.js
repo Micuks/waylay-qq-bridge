@@ -1,7 +1,6 @@
 "use strict";
 
 const http = require("http");
-const crypto = require("crypto");
 const { WebSocketServer, WebSocket } = require("ws");
 const { mapReplacer, sendWebSocket } = require("../transport");
 const { runAction, GroupMemberPreload } = require("../adapter-session");
@@ -12,14 +11,14 @@ const { handleAction } = require("./actions");
 const {
   v11EventToV12,
   statusUpdateEvent,
-  v12VersionInfo,
+  connectEvent,
+  heartbeatEvent,
   channelMessageEvent,
   channelMessageDeleteEvent,
 } = require("./events");
-const { ReverseWsManager, serveMediaFile } = require("../onebot-common");
+const { OneBotTransport, reverseHeaders, serveMediaFile } = require("../onebot-common");
 
 const DEFAULT_HEARTBEAT_MS = 30000;
-const DEFAULT_REVERSE_RECONNECT_MS = 5000;
 const DEFAULT_EVENT_BUFFER = 1000;
 
 /**
@@ -37,30 +36,13 @@ function claimProxyBase(config, bridge) {
 }
 
 /**
- * OneBot v12 adapter（基础收发）。
- *
- * Transport:
- *   - Forward WebSocket  ws://host:wsPort/   (also serves the /file/ media proxy)
- *   - Reverse WebSocket  waylay dials ws://app/...  (X-Self-ID / X-Client-Role: Universal)
- *
- * The NTQQ kernel is still driven through the v11 action handlers; this adapter only
- * re-shapes the wire format (see ./message.js and ./events.js).
+ * OneBot v12 over forward/reverse WebSocket and HTTP. The HTTP API can
+ * share the forward WebSocket port or listen on a separate port.
  */
-class OneBot12Adapter {
+class OneBot12Adapter extends OneBotTransport {
   constructor(config, bridge) {
-    this.config = config;
-    this.bridge = bridge;
-    // 双开时 v11 已经为同一条消息触发过媒体下载，v12 不再重复请求
-    this.eventTranslator = new EventTranslator(bridge, 0, {
-      triggerDownloads: !bridge?.onebotAdapter,
-    });
-    this.memberPreload = new GroupMemberPreload(this, "preload12_");
-
-    this.forwardClients = new Set();
-    this._reverseNoProtocol = new Set(); // 已确认不协商子协议的应用端 URL
-    this.reverse = new ReverseWsManager({
-      getIdentity: () => ({ online: this.isOnline(), selfId: this.selfId }),
-      getUrls: () => this.config.wsReverseUrls || [],
+    super(config, bridge, {
+      logPrefix: "[onebot12]",
       buildHandshake: (selfId, url) => this._reverseHandshake(selfId, !this._reverseNoProtocol.has(url)),
       createSocket: (url, handshake) => new WebSocket(url, handshake.protocols, handshake.options),
       onOpen: (ws) => this._sendConnect(ws),
@@ -73,13 +55,14 @@ class OneBot12Adapter {
           this.reverse.scheduleReconnect(url);
         }
       },
-      reconnectDelayMs: config?.wsReverseReconnectMs,
-      logPrefix: "[onebot12]",
     });
-
+    this._reverseNoProtocol = new Set();
     this.wsHttpServer = null;
-    this.wss = null;
-    this.httpServer = null;
+    // 双开时 v11 已经为同一条消息触发过媒体下载，v12 不再重复请求
+    this.eventTranslator = new EventTranslator(bridge, 0, {
+      triggerDownloads: !bridge?.onebotAdapter,
+    });
+    this.memberPreload = new GroupMemberPreload(this, "preload12_");
 
     // HTTP 通信方式：get_latest_events 的事件缓冲
     this._events = [];
@@ -89,33 +72,10 @@ class OneBot12Adapter {
         ? DEFAULT_EVENT_BUFFER
         : Math.max(0, Number(config.eventBufferSize) || 0);
 
-    this._heartbeatTimer = null;
     this._heartbeatIntervalMs =
       Number(config?.heartbeatIntervalMs) > 0
         ? Number(config.heartbeatIntervalMs)
         : DEFAULT_HEARTBEAT_MS;
-
-  }
-
-  // 供 /api/status 与既有调用方读取，语义与原来的 Map 一致
-  get reverseClients() {
-    return this.reverse.clients;
-  }
-
-  get reverseConnecting() {
-    return this.reverse.connecting;
-  }
-
-  // ---- identity ----
-
-  get selfId() {
-    const raw = this.bridge?.eventUin ?? this.bridge?.selfInfo?.uin ?? "";
-    return String(raw || "").trim();
-  }
-
-  isOnline() {
-    if (typeof this.bridge?.isOnline === "function") return Boolean(this.bridge.isOnline());
-    return Boolean(this.selfId);
   }
 
   _ctx(transport = "http") {
@@ -159,23 +119,7 @@ class OneBot12Adapter {
     this.memberPreload.reset();
     this.reverse.stop();
     this._flushEventWaiters();
-    for (const ws of this.forwardClients) {
-      try { ws.close(); } catch {}
-    }
-    this.forwardClients.clear();
-
-    if (this.wss) {
-      await new Promise((resolve) => this.wss.close(() => resolve()));
-      this.wss = null;
-    }
-    if (this.wsHttpServer) {
-      await new Promise((resolve) => this.wsHttpServer.close(() => resolve()));
-      this.wsHttpServer = null;
-    }
-    if (this.httpServer) {
-      await new Promise((resolve) => this.httpServer.close(() => resolve()));
-      this.httpServer = null;
-    }
+    await this._closeForward();
   }
 
   resetSession() {
@@ -197,7 +141,7 @@ class OneBot12Adapter {
     this.memberPreload.schedule();
   }
 
-  // ---- HTTP plumbing (media proxy only) ----
+  // ---- HTTP actions and media proxy ----
 
   _authorized(req, url) {
     const token = this.config.token;
@@ -259,20 +203,14 @@ class OneBot12Adapter {
   }
 
   async _serveActionRequest(req, res, url, forcedAction) {
-    if (!this._authorized(req, url)) {
-      res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
-      return res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message: "Unauthorized" }));
-    }
-
+    const fail = (status, message) => {
+      if (res.writableEnded) return;
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message }));
+    };
+    if (!this._authorized(req, url)) return fail(401, "Unauthorized");
     const contentType = String(req.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
-    if (contentType !== "application/json") {
-      // 只实现 JSON；msgpack 与其它类型按规范返回 415
-      res.writeHead(415, { "Content-Type": "application/json; charset=utf-8" });
-      return res.end(JSON.stringify({
-        status: "failed", retcode: 10001, data: null,
-        message: "仅支持 Content-Type: application/json",
-      }));
-    }
+    if (contentType !== "application/json") return fail(415, "仅支持 Content-Type: application/json");
 
     // 客户端断开时取消长轮询等待者，避免事件被死连接吃掉
     const controller = new AbortController();
@@ -286,10 +224,7 @@ class OneBot12Adapter {
       body = await this._readBody(req);
     } catch (e) {
       const status = e.statusCode === 413 ? 413 : 400;
-      if (!res.writableEnded) {
-        res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message: e.message }));
-      }
+      fail(status, e.message);
       if (status === 413) req.resume?.();
       return;
     }
@@ -302,11 +237,7 @@ class OneBot12Adapter {
         : parsed;
     } catch {
       // 请求体读完后按规范返回 200 + 非零 retcode
-      if (!res.writableEnded) {
-        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify({ status: "failed", retcode: 10001, data: null, message: "请求体不是合法 JSON" }));
-      }
-      return;
+      return fail(200, "请求体不是合法 JSON");
     }
 
     const response = await handleAction(request, { ...this._ctx(), signal: controller.signal });
@@ -347,62 +278,20 @@ class OneBot12Adapter {
     this.wss = new WebSocketServer({ noServer: true });
     this.wsHttpServer.on("upgrade", (req, socket, head) => this._handleUpgrade(req, socket, head));
 
-    this.wss.on("connection", (ws, req) => {
-      console.log("[onebot12] Forward WS client connected");
-      this.forwardClients.add(ws);
-
-      ws.on("message", (raw) => this._handleSocketMessage(ws, raw));
-      ws.on("close", () => {
-        console.log("[onebot12] Forward WS client disconnected");
-        this.forwardClients.delete(ws);
-      });
-      ws.on("error", (e) => {
-        console.error("[onebot12] Forward WS error:", e.message);
-        this.forwardClients.delete(ws);
-      });
-
-      this._sendConnect(ws);
-    });
-
-    return new Promise((resolve, reject) => {
-      this.wsHttpServer.listen(this.config.wsPort, this.config.wsHost || "0.0.0.0", () => {
-        console.log(`[onebot12] Forward WS listening on ${this.config.wsHost || "0.0.0.0"}:${this.config.wsPort}`);
-        resolve();
-      });
-      this.wsHttpServer.on("error", reject);
-    });
+    this.wss.on("connection", (ws) => this._acceptForward(ws));
+    return this._listen(this.wsHttpServer, this.config.wsPort, this.config.wsHost || "0.0.0.0");
   }
 
   async _startHttpApi() {
     this.httpServer = http.createServer((req, res) => this._httpHandler(req, res));
-    return new Promise((resolve, reject) => {
-      this.httpServer.listen(
-        this.config.httpPort,
-        this.config.httpHost || this.config.wsHost || "0.0.0.0",
-        () => {
-          console.log(`[onebot12] HTTP API listening on ${this.config.httpHost || this.config.wsHost || "0.0.0.0"}:${this.config.httpPort}`);
-          resolve();
-        }
-      );
-      this.httpServer.on("error", reject);
-    });
-  }
-
-  // ---- Reverse WebSocket ----
-
-  /** 反向连接入口：生命周期由共用管理器负责，握手头由本适配器提供 */
-  _startReverseWS() {
-    return this.reverse.start();
+    const host = this.config.httpHost || this.config.wsHost || "0.0.0.0";
+    return this._listen(this.httpServer, this.config.httpPort, host, "HTTP API");
   }
 
   /** 反向 WS 握手头：OneBot 12 要求 Sec-WebSocket-Protocol: <onebot_version>.<impl> */
   _reverseHandshake(selfId, withProtocol = true) {
-    const headers = {
-      "X-Self-ID": selfId,
-      "X-Client-Role": "Universal",
-      "User-Agent": "Waylay/onebot12",
-    };
-    if (this.config.token) headers.Authorization = `Bearer ${this.config.token}`;
+    const headers = reverseHeaders(selfId, this.config.token);
+    headers["User-Agent"] = "Waylay/onebot12";
     return {
       protocols: withProtocol ? ["12.waylay"] : [],
       options: { headers },
@@ -449,7 +338,7 @@ class OneBot12Adapter {
       return;
     }
 
-    const options = { online: this.isOnline(), interval: this._heartbeatIntervalMs };
+    const options = { interval: this._heartbeatIntervalMs };
     for (const v11Event of v11Events) {
       for (const event of v11EventToV12(v11Event, this.selfId, options)) {
         this._broadcast(this._mapReplyIds(event));
@@ -573,9 +462,7 @@ class OneBot12Adapter {
   }
 
   _broadcast(event) {
-    const payload = JSON.stringify(event, mapReplacer);
-    for (const ws of this.forwardClients) sendWebSocket(ws, payload);
-    for (const ws of this.reverse.clients.values()) sendWebSocket(ws, payload);
+    super._broadcast(event);
     this._bufferEvent(event);
   }
 
@@ -628,29 +515,13 @@ class OneBot12Adapter {
   // ---- meta events ----
 
   _sendConnect(ws) {
-    sendWebSocket(ws, JSON.stringify({
-      id: crypto.randomUUID(),
-      time: Date.now() / 1000,
-      type: "meta",
-      detail_type: "connect",
-      sub_type: "",
-      version: v12VersionInfo(),
-    }));
+    sendWebSocket(ws, JSON.stringify(connectEvent()));
     sendWebSocket(ws, JSON.stringify(statusUpdateEvent(this.selfId, this.isOnline())));
   }
 
   _sendHeartbeat() {
-    const event = {
-      id: crypto.randomUUID(),
-      time: Date.now() / 1000,
-      type: "meta",
-      detail_type: "heartbeat",
-      sub_type: "",
-      interval: this._heartbeatIntervalMs,
-    };
-    const payload = JSON.stringify(event);
-    for (const ws of this.forwardClients) sendWebSocket(ws, payload);
-    for (const ws of this.reverse.clients.values()) sendWebSocket(ws, payload);
+    // Heartbeats go to sockets only, never to the HTTP event buffer.
+    super._broadcast(heartbeatEvent(this._heartbeatIntervalMs));
   }
 }
 

@@ -113,6 +113,15 @@ function translateNotice(event, selfId) {
     self: selfOf(selfId),
   };
 
+  const memberChange = (detail_type, sub_type) => [{
+    ...base,
+    detail_type,
+    sub_type,
+    group_id: str(event.group_id),
+    user_id: str(event.user_id),
+    operator_id: str(event.operator_id || ""),
+  }];
+
   switch (event.notice_type) {
     case "group_recall":
       return [{
@@ -133,34 +142,11 @@ function translateNotice(event, selfId) {
       }];
 
     case "group_increase":
-      return [{
-        ...base,
-        detail_type: "group_member_increase",
-        sub_type: event.sub_type === "invite" ? "invite" : "join",
-        group_id: str(event.group_id),
-        user_id: str(event.user_id),
-        operator_id: str(event.operator_id || ""),
-      }];
-
+      return memberChange("group_member_increase", event.sub_type === "invite" ? "invite" : "join");
     case "group_decrease":
-      return [{
-        ...base,
-        detail_type: "group_member_decrease",
-        sub_type: event.sub_type === "kick" ? "kick" : "leave",
-        group_id: str(event.group_id),
-        user_id: str(event.user_id),
-        operator_id: str(event.operator_id || ""),
-      }];
-
+      return memberChange("group_member_decrease", event.sub_type === "kick" ? "kick" : "leave");
     case "group_admin":
-      return [{
-        ...base,
-        detail_type: "group_admin_change",
-        sub_type: event.sub_type === "set" ? "set" : "unset",
-        group_id: str(event.group_id),
-        user_id: str(event.user_id),
-        operator_id: str(event.operator_id || ""),
-      }];
+      return memberChange("group_admin_change", event.sub_type === "set" ? "set" : "unset");
 
     case "group_ban": {
       const banned = event.sub_type === "ban";
@@ -240,78 +226,49 @@ function translateNotice(event, selfId) {
 // ---------------------------------------------------------------- request
 
 function translateRequest(event, selfId) {
-  const base = {
+  const isGroup = event.request_type === "group";
+  if (!isGroup && event.request_type !== "friend") return [];
+  return [{
     id: eventId(),
     time: Number(event.time) || Math.floor(Date.now() / 1000),
     type: "request",
     self: selfOf(selfId),
-  };
-
-  if (event.request_type === "friend") {
-    return [{
-      ...base,
-      detail_type: "friend",
-      sub_type: "",
-      user_id: str(event.user_id),
-      comment: str(event.comment || ""),
-      [QQ + "flag"]: str(event.flag || ""),
-    }];
-  }
-
-  if (event.request_type === "group") {
-    return [{
-      ...base,
-      detail_type: "group",
-      sub_type: event.sub_type === "invite" ? "invite" : "add",
-      group_id: str(event.group_id),
-      user_id: str(event.user_id),
-      comment: str(event.comment || ""),
-      [QQ + "flag"]: str(event.flag || ""),
-    }];
-  }
-
-  return [];
+    detail_type: event.request_type,
+    sub_type: isGroup ? (event.sub_type === "invite" ? "invite" : "add") : "",
+    ...(isGroup ? { group_id: str(event.group_id) } : {}),
+    user_id: str(event.user_id),
+    comment: str(event.comment || ""),
+    [QQ + "flag"]: str(event.flag || ""),
+  }];
 }
 
 // ---------------------------------------------------------------- meta
 
-function translateMeta(event, selfId, { online = true, interval = 30000 } = {}) {
+function metaEvent(detail_type, time = Date.now() / 1000) {
+  return { id: eventId(), time, type: "meta", detail_type, sub_type: "" };
+}
+
+function connectEvent(time) {
+  return { ...metaEvent("connect", time), version: v12VersionInfo() };
+}
+
+function heartbeatEvent(interval, time) {
+  return { ...metaEvent("heartbeat", time), interval };
+}
+
+function translateMeta(event, { interval = 30000 } = {}) {
   const time = Number(event.time) || Math.floor(Date.now() / 1000);
-  const metaType = event.meta_event_type;
-
-  if (metaType === "lifecycle") {
-    return [{
-      id: eventId(),
-      time,
-      type: "meta",
-      detail_type: "connect",
-      sub_type: "",
-      version: v12VersionInfo(),
-    }];
+  if (event.meta_event_type === "lifecycle") return [connectEvent(time)];
+  if (event.meta_event_type === "heartbeat") {
+    return [heartbeatEvent(Number(event.interval) || interval, time)];
   }
-
-  if (metaType === "heartbeat") {
-    return [{
-      id: eventId(),
-      time,
-      type: "meta",
-      detail_type: "heartbeat",
-      sub_type: "",
-      interval: Number(event.interval) || interval,
-    }];
-  }
-
   return [];
 }
 
 /** status_update is not derived from a v11 event; the adapter builds it directly. */
 function statusUpdateEvent(selfId, online) {
   return {
-    id: eventId(),
-    time: Date.now() / 1000,
-    type: "meta",
-    detail_type: "status_update",
-    sub_type: "",
+    ...metaEvent("status_update"),
     status: {
       good: Boolean(online),
       bots: [{ self: selfOf(selfId), online: Boolean(online) }],
@@ -337,7 +294,7 @@ function v11EventToV12(event, selfId, options = {}) {
       case "request":
         return translateRequest(event, selfId);
       case "meta_event":
-        return translateMeta(event, selfId, options);
+        return translateMeta(event, options);
       default:
         return [];
     }
@@ -351,6 +308,8 @@ module.exports = {
   v11EventToV12,
   channelMessageEvent,
   channelMessageDeleteEvent,
+  connectEvent,
+  heartbeatEvent,
   statusUpdateEvent,
   v12VersionInfo,
   selfOf,

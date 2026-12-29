@@ -588,6 +588,12 @@ function mockRes() {
   };
 }
 
+async function postAction(adapter, body, headers = { authorization: "Bearer t" }, action = "") {
+  const res = mockRes();
+  await adapter._serveActionRequest(mockReq(body, headers), res, new URL("http://localhost/"), action);
+  return res;
+}
+
 describe("onebot12 http transport", () => {
   it("buffers events and drains them by limit", () => {
     const adapter = createAdapter({ eventBufferSize: 2 });
@@ -647,42 +653,26 @@ describe("onebot12 http transport", () => {
 
   it("serves actions over POST with token auth", async () => {
     const adapter = createAdapter({ token: "t" });
-    const url = new URL("http://localhost/");
-
-    const unauthorized = mockRes();
-    await adapter._serveActionRequest(mockReq("{}"), unauthorized, url, "");
+    const unauthorized = await postAction(adapter, "{}", {});
     assert.equal(unauthorized.statusCode, 401);
 
-    const ok = mockRes();
-    await adapter._serveActionRequest(
-      mockReq(JSON.stringify({ action: "get_version", params: {}, echo: "e" }), { authorization: "Bearer t" }),
-      ok, url, ""
-    );
+    const ok = await postAction(adapter, JSON.stringify({ action: "get_version", params: {}, echo: "e" }));
     assert.equal(ok.statusCode, 200);
     assert.equal(JSON.parse(ok.body).data.onebot_version, "12");
     assert.equal(JSON.parse(ok.body).echo, "e");
 
-    const pathAction = mockRes();
-    await adapter._serveActionRequest(mockReq("{}", { authorization: "Bearer t" }), pathAction, url, "get_version");
+    const pathAction = await postAction(adapter, "{}", undefined, "get_version");
     assert.equal(JSON.parse(pathAction.body).status, "ok");
   });
 
   it("requires JSON content type and reports parse errors with 200 + retcode", async () => {
     const adapter = createAdapter({ token: "t" });
-    const url = new URL("http://localhost/");
-
-    const wrongType = mockRes();
-    await adapter._serveActionRequest(
-      mockReq("{}", { authorization: "Bearer t", "content-type": "text/plain" }),
-      wrongType, url, ""
-    );
+    const wrongType = await postAction(adapter, "{}", {
+      authorization: "Bearer t", "content-type": "text/plain",
+    });
     assert.equal(wrongType.statusCode, 415);
 
-    const badJson = mockRes();
-    await adapter._serveActionRequest(
-      mockReq("{", { authorization: "Bearer t" }),
-      badJson, url, ""
-    );
+    const badJson = await postAction(adapter, "{");
     assert.equal(badJson.statusCode, 200);
     assert.equal(JSON.parse(badJson.body).retcode, 10001);
   });
@@ -726,18 +716,26 @@ describe("onebot12 http transport", () => {
 
 // ---------------------------------------------------------------- qq extensions
 
+function groupFixture() {
+  const calls = [];
+  const ctx = createAdapter()._ctx();
+  const record = (method) => async (...args) => {
+    calls.push([method, ...args]);
+    return { result: 0 };
+  };
+  ctx.bridge.session = {
+    getGroupService: () => ({
+      setMemberShutUp: record("mute"),
+      setGroupShutUp: record("whole"),
+      kickMember: record("kick"),
+    }),
+  };
+  return { calls, ctx };
+}
+
 describe("onebot12 qq extension actions", () => {
   it("maps mute and kick onto the group service", async () => {
-    const calls = [];
-    const adapter = createAdapter();
-    const ctx = adapter._ctx();
-    ctx.bridge.session = {
-      getGroupService: () => ({
-        setMemberShutUp: async (...args) => { calls.push(["mute", ...args]); return { result: 0 }; },
-        kickMember: async (...args) => { calls.push(["kick", ...args]); return { result: 0 }; },
-      }),
-    };
-
+    const { calls, ctx } = groupFixture();
     const mute = await handleAction({
       action: "set_group_member_mute",
       params: { group_id: "555", user_id: "777", duration: 60 },
@@ -753,17 +751,7 @@ describe("onebot12 qq extension actions", () => {
   });
 
   it("keeps explicit false and zero semantics", async () => {
-    const calls = [];
-    const adapter = createAdapter();
-    const ctx = adapter._ctx();
-    ctx.bridge.session = {
-      getGroupService: () => ({
-        setMemberShutUp: async (...args) => { calls.push(["mute", ...args]); return { result: 0 }; },
-        setGroupShutUp: async (...args) => { calls.push(["whole", ...args]); return { result: 0 }; },
-        kickMember: async (...args) => { calls.push(["kick", ...args]); return { result: 0 }; },
-      }),
-    };
-
+    const { calls, ctx } = groupFixture();
     await handleAction({
       action: "qq.set_group_member_mute",
       params: { group_id: "1", user_id: "2", duration: 0 },
@@ -885,6 +873,19 @@ describe("onebot12 qq extension actions", () => {
 
 // ---------------------------------------------------------------- channel
 
+function guildContext(service, options = {}) {
+  const ctx = createAdapter({ bridge: options })._ctx();
+  ctx.bridge.session = { getGuildService: () => service };
+  return ctx;
+}
+
+function sendContext(sendMsg) {
+  const ctx = guildContext({});
+  ctx.bridge._sessionEpoch = 0;
+  ctx.bridge.session.getMsgService = () => ({ sendMsg, getRichMediaFilePathForGuild: () => "" });
+  return ctx;
+}
+
 function channelMsg(overrides = {}) {
   return {
     msgId: "9876543210001",
@@ -953,31 +954,10 @@ describe("onebot12 channel support", () => {
 
   it("sends channel messages with a chatType=3 peer", async () => {
     const sent = [];
-    const bridge = {
-      eventUin: "10001",
-      selfInfo: { uin: "10001", nickName: "Waylay" },
-      _sessionEpoch: 0,
-      isOnline: () => true,
-      session: {
-        getGuildService: () => ({}),
-        getMsgService: () => ({
-          sendMsg: async (type, peer, elements) => {
-            sent.push({ peer, elements });
-            return { msgId: "999" };
-          },
-          getRichMediaFilePathForGuild: () => "",
-        }),
-      },
-    };
-    const translator = new EventTranslator(bridge);
-    const ctx = {
-      adapter: {},
-      bridge,
-      eventTranslator: translator,
-      selfId: "10001",
-      isOnline: () => true,
-      callV11: async () => ({}),
-    };
+    const ctx = sendContext(async (type, peer, elements) => {
+      sent.push({ peer, elements });
+      return { msgId: "999" };
+    });
 
     const res = await handleAction({
       action: "send_message",
@@ -1012,17 +992,11 @@ describe("onebot12 channel support", () => {
   });
 
   it("normalizes guild, channel and member lists from the guild service", async () => {
-    const ctx = createCtx();
-    ctx.bridge = {
-      ...createMockBridge(),
-      session: {
-        getGuildService: () => ({
-          getGuildList: async () => ({ result: 0, guilds: [{ guildId: "12345", guildName: "G" }] }),
-          getChannelList: async () => ({ result: 0, channels: [{ channelId: "67890", channelName: "C" }] }),
-          getGuildMemberList: async () => ({ result: 0, members: [{ tinyId: "777", nick: "nick", cardName: "card" }] }),
-        }),
-      },
-    };
+    const ctx = guildContext({
+      getGuildList: async () => ({ result: 0, guilds: [{ guildId: "12345", guildName: "G" }] }),
+      getChannelList: async () => ({ result: 0, channels: [{ channelId: "67890", channelName: "C" }] }),
+      getGuildMemberList: async () => ({ result: 0, members: [{ tinyId: "777", nick: "nick", cardName: "card" }] }),
+    });
 
     assert.deepEqual((await handleAction({ action: "get_guild_list", params: {} }, ctx)).data,
       [{ guild_id: "12345", guild_name: "G" }]);
@@ -1080,18 +1054,12 @@ describe("onebot12 channel support", () => {
 
 describe("onebot12 channel review regressions", () => {
   it("invalidates guild queries when the session changes mid-flight", async () => {
-    const ctx = createCtx();
     let resolveList;
-    const bridge = {
-      ...createMockBridge(),
-      _sessionEpoch: 1,
-      session: {
-        getGuildService: () => ({
-          getGuildList: () => new Promise((resolve) => { resolveList = resolve; }),
-        }),
-      },
-    };
-    ctx.bridge = bridge;
+    const ctx = guildContext({
+      getGuildList: () => new Promise((resolve) => { resolveList = resolve; }),
+    });
+    const { bridge } = ctx;
+    bridge._sessionEpoch = 1;
 
     const pending = handleAction({ action: "get_guild_list", params: {} }, ctx);
     bridge._sessionEpoch = 2; // 切换账号 / 重置会话
@@ -1104,19 +1072,13 @@ describe("onebot12 channel review regressions", () => {
   });
 
   it("rejects stale guild info fallback instead of returning the new account", async () => {
-    const ctx = createCtx();
     let resolveList;
-    const bridge = {
-      ...createMockBridge(),
-      _sessionEpoch: 5,
-      session: {
-        getGuildService: () => ({
-          getGuildInfo: async () => ({}),
-          getGuildList: () => new Promise((resolve) => { resolveList = resolve; }),
-        }),
-      },
-    };
-    ctx.bridge = bridge;
+    const ctx = guildContext({
+      getGuildInfo: async () => ({}),
+      getGuildList: () => new Promise((resolve) => { resolveList = resolve; }),
+    });
+    const { bridge } = ctx;
+    bridge._sessionEpoch = 5;
 
     const pending = handleAction({ action: "get_guild_info", params: { guild_id: "12345" } }, ctx);
     await new Promise((r) => setTimeout(r, 10));
@@ -1129,16 +1091,10 @@ describe("onebot12 channel review regressions", () => {
   });
 
   it("treats non-zero GuildService results as platform rejection", async () => {
-    const ctx = createCtx();
-    ctx.bridge = {
-      ...createMockBridge(),
-      session: {
-        getGuildService: () => ({
-          getGuildList: async () => ({ result: 1, errMsg: "denied" }),
-          setChannelName: async () => ({ result: 1, errMsg: "denied" }),
-        }),
-      },
-    };
+    const ctx = guildContext({
+      getGuildList: async () => ({ result: 1, errMsg: "denied" }),
+      setChannelName: async () => ({ result: 1, errMsg: "denied" }),
+    });
 
     const list = await handleAction({ action: "get_guild_list", params: {} }, ctx);
     assert.equal(list.retcode, 34000);
@@ -1155,20 +1111,14 @@ describe("onebot12 channel review regressions", () => {
     const page1 = Array.from({ length: 200 }, (_, i) => ({ tinyId: String(1000 + i), nick: `u${i}` }));
     const page2 = [{ tinyId: "999999999999999999", nick: "last" }];
     const starts = [];
-    const ctx = createCtx();
-    ctx.bridge = {
-      ...createMockBridge(),
-      session: {
-        getGuildService: () => ({
-          getGuildMemberList: async (guildId, start) => {
-            starts.push(start);
-            return start === 0
-              ? { result: 0, members: page1, hasMore: true }
-              : { result: 0, members: page2, hasMore: false };
-          },
-        }),
+    const ctx = guildContext({
+      getGuildMemberList: async (guildId, start) => {
+        starts.push(start);
+        return start === 0
+          ? { result: 0, members: page1, hasMore: true }
+          : { result: 0, members: page2, hasMore: false };
       },
-    };
+    });
 
     const info = await handleAction({
       action: "get_guild_member_info",
@@ -1186,15 +1136,9 @@ describe("onebot12 channel review regressions", () => {
   });
 
   it("reports missing channel members as 35000", async () => {
-    const ctx = createCtx();
-    ctx.bridge = {
-      ...createMockBridge(),
-      session: {
-        getGuildService: () => ({
-          getChannelMemberList: async () => ({ result: 0, members: [] }),
-        }),
-      },
-    };
+    const ctx = guildContext({
+      getChannelMemberList: async () => ({ result: 0, members: [] }),
+    });
     const res = await handleAction({
       action: "get_channel_member_info",
       params: { guild_id: "1", channel_id: "2", user_id: "404" },
@@ -1209,20 +1153,14 @@ describe("onebot12 channel review regressions", () => {
 
     const nativeId = "9876543210001";
     const shortId = adapter.eventTranslator.createShortId(nativeId);
-    adapter.pushEvent("nodeIKernelMsgListener", "onRecvMsg", {
+    adapter.pushEvent("nodeIKernelMsgListener", "onRecvMsg", channelMsg({
       msgId: nativeId,
-      chatType: 3,
-      peerUid: "67890",
-      guildId: "12345",
       senderUin: "1234567890123456789",
-      msgTime: "1700000000",
-      msgType: 1,
-      sendNickName: "nick",
       elements: [
         { textElement: { content: "hi", atType: 0 } },
         { replyElement: { sourceMsgIdInRecords: nativeId } },
       ],
-    });
+    }));
 
     const event = socket.sent[0];
     assert.equal(event.message_id, String(shortId));
@@ -1261,28 +1199,7 @@ describe("onebot12 channel review regressions", () => {
     assert.deepEqual(recalled.peer, { chatType: 3, peerUid: "67890", guildId: "12345" });
   });
   it("fails channel sends when sendMsg explicitly rejects, but keeps async media path", async () => {
-    const makeCtx = (sendResult, translatorOverride) => {
-      const bridge = {
-        ...createMockBridge(),
-        session: {
-          getGuildService: () => ({}),
-          getMsgService: () => ({
-            sendMsg: async () => sendResult,
-            getRichMediaFilePathForGuild: () => "",
-          }),
-        },
-      };
-      const translator = new EventTranslator(bridge);
-      if (translatorOverride) translatorOverride(translator);
-      return {
-        adapter: {},
-        bridge,
-        eventTranslator: translator,
-        selfId: "10001",
-        isOnline: () => true,
-        callV11: async () => ({}),
-      };
-    };
+    const makeCtx = (sendResult) => sendContext(async () => sendResult);
     const params = {
       detail_type: "channel",
       guild_id: "1",
@@ -1294,26 +1211,20 @@ describe("onebot12 channel review regressions", () => {
     assert.equal(denied.retcode, 34000);
     assert.match(denied.message, /denied/);
 
-    let mediaCtx;
-    const asyncMedia = await handleAction({ action: "send_message", params }, mediaCtx = makeCtx({ result: -1 }, (translator) => {
-      translator.waitForSendMsg = () => ({ promise: Promise.resolve({ msgId: "42" }), cancel() {} });
-    }));
+    const mediaCtx = makeCtx({ result: -1 });
+    mediaCtx.eventTranslator.waitForSendMsg = () => ({
+      promise: Promise.resolve({ msgId: "42" }), cancel() {},
+    });
+    const asyncMedia = await handleAction({ action: "send_message", params }, mediaCtx);
     assert.equal(asyncMedia.status, "ok");
     assert.equal(mediaCtx.eventTranslator.resolveShortId(Number(asyncMedia.data.message_id)), "42");
   });
 
   it("blocks leave_guild while the account is offline", async () => {
     let quitCalls = 0;
-    const ctx = createCtx();
-    ctx.bridge = {
-      ...createMockBridge(),
-      isOnline: () => false,
-      session: {
-        getGuildService: () => ({
-          quitGuild: async () => { quitCalls++; return { result: 0 }; },
-        }),
-      },
-    };
+    const ctx = guildContext({
+      quitGuild: async () => { quitCalls++; return { result: 0 }; },
+    }, { online: false });
     const res = await handleAction({ action: "leave_guild", params: { guild_id: "1" } }, ctx);
     assert.equal(res.retcode, 34000);
     assert.equal(quitCalls, 0);
@@ -1321,22 +1232,16 @@ describe("onebot12 channel review regressions", () => {
 
   it("flags incomplete member lists instead of claiming a member is missing", async () => {
     const total = 20001;
-    const ctx = createCtx();
-    ctx.bridge = {
-      ...createMockBridge(),
-      session: {
-        getGuildService: () => ({
-          getGuildMemberList: async (guildId, start) => {
-            const count = Math.max(0, Math.min(200, total - start));
-            return {
-              result: 0,
-              members: Array.from({ length: count }, (_, i) => ({ tinyId: String(start + i + 1) })),
-              hasMore: start + count < total,
-            };
-          },
-        }),
+    const ctx = guildContext({
+      getGuildMemberList: async (guildId, start) => {
+        const count = Math.max(0, Math.min(200, total - start));
+        return {
+          result: 0,
+          members: Array.from({ length: count }, (_, i) => ({ tinyId: String(start + i + 1) })),
+          hasMore: start + count < total,
+        };
       },
-    };
+    });
 
     const list = await handleAction({ action: "get_guild_member_list", params: { guild_id: "1" } }, ctx);
     assert.equal(list.data.length, 100 * 200);
