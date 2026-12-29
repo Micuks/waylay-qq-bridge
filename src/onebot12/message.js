@@ -319,64 +319,33 @@ function v12MessageToV11(message) {
 
 // ---------------------------------------------------------------- alt message
 
+const ALT_LABELS = {
+  mention_all: "@全体成员",
+  image: "[图片]",
+  voice: "[语音]",
+  audio: "[语音]",
+  video: "[视频]",
+  file: "[文件]",
+  face: "[表情]",
+  mface: "[表情]",
+  dice: "[骰子]",
+  rps: "[猜拳]",
+  light_app: "[卡片消息]",
+  node: "[合并转发]",
+  music: "[音乐分享]",
+  shake: "[戳一戳]",
+};
+
 /** Human-readable one-line fallback for a v12 message (alt_message). */
 function altMessage(segments) {
   const parts = [];
   for (const seg of Array.isArray(segments) ? segments : []) {
     const d = seg?.data && typeof seg.data === "object" ? seg.data : {};
-    switch (baseType(seg?.type)) {
-      case "text":
-        parts.push(str(d.text));
-        break;
-      case "mention":
-        parts.push("@" + str(pick(d, ["user_id", QQ + "name"])));
-        break;
-      case "mention_all":
-        parts.push("@全体成员");
-        break;
-      case "reply":
-        break;
-      case "image":
-        parts.push("[图片]");
-        break;
-      case "voice":
-      case "audio":
-        parts.push("[语音]");
-        break;
-      case "video":
-        parts.push("[视频]");
-        break;
-      case "file":
-        parts.push("[文件]");
-        break;
-      case "face":
-      case "mface":
-        parts.push("[表情]");
-        break;
-      case "dice":
-        parts.push("[骰子]");
-        break;
-      case "rps":
-        parts.push("[猜拳]");
-        break;
-      case "markdown":
-        parts.push(str(d.content));
-        break;
-      case "light_app":
-        parts.push("[卡片消息]");
-        break;
-      case "node":
-        parts.push("[合并转发]");
-        break;
-      case "music":
-        parts.push("[音乐分享]");
-        break;
-      case "shake":
-        parts.push("[戳一戳]");
-        break;
-      default:
-        break;
-    }
+    const type = baseType(seg?.type);
+    if (type === "text") parts.push(str(d.text));
+    else if (type === "mention") parts.push("@" + str(pick(d, ["user_id", QQ + "name"])));
+    else if (type === "markdown") parts.push(str(d.content));
+    else if (Object.hasOwn(ALT_LABELS, type)) parts.push(ALT_LABELS[type]);
   }
   return parts.join("");
 }

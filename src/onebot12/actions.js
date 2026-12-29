@@ -1,7 +1,7 @@
 "use strict";
 
 const { runAction } = require("../adapter-session");
-const { sendMessage, resolveRecallTarget } = require("../onebot/actions");
+const { sendMessage, resolveRecallTarget, lookupProfileUid, sendProfileLike } = require("../onebot/actions");
 const {
   SegmentError,
   v12MessageToV11,
@@ -314,9 +314,7 @@ actions["qq.set_group_member_admin"] = async (params, ctx) => {
   }, {});
 };
 
-actions["qq.set_group_member_mute"] = async (params, ctx) => {
-  const groupId = requireId(params, "group_id");
-  const userId = requireId(params, "user_id");
+function requireDuration(params) {
   // 缺省 0 会被内核当成解禁，必须要求显式传非负整数（0 表示解除）
   const duration = params?.duration;
   if (duration === undefined || duration === null) {
@@ -325,6 +323,13 @@ actions["qq.set_group_member_mute"] = async (params, ctx) => {
   if (!Number.isInteger(duration) || duration < 0) {
     throw new ApiError(RTC.BAD_PARAM, "duration 必须是非负整数（秒）");
   }
+  return duration;
+}
+
+actions["qq.set_group_member_mute"] = async (params, ctx) => {
+  const groupId = requireId(params, "group_id");
+  const userId = requireId(params, "user_id");
+  const duration = requireDuration(params);
   await callGroupService(ctx, "设置禁言", (service) =>
     service.setMemberShutUp(String(groupId), [{ uid: String(userId), timeStamp: duration }]));
   return null;
@@ -332,13 +337,7 @@ actions["qq.set_group_member_mute"] = async (params, ctx) => {
 
 actions["qq.set_group_whole_mute"] = async (params, ctx) => {
   const groupId = requireId(params, "group_id");
-  const duration = params?.duration;
-  if (duration === undefined || duration === null) {
-    throw new ApiError(RTC.BAD_PARAM, "缺少参数 duration");
-  }
-  if (!Number.isInteger(duration) || duration < 0) {
-    throw new ApiError(RTC.BAD_PARAM, "duration 必须是非负整数（秒）");
-  }
+  const duration = requireDuration(params);
   await callGroupService(ctx, "设置全员禁言", (service) =>
     service.setGroupShutUp(String(groupId), duration > 0));
   return null;
@@ -383,24 +382,13 @@ actions["qq.send_like"] = async (params, ctx) => {
 
   // v11 handler 会吞掉平台错误，这里直接调用并检查结果
   return runAction(ctx.adapter, async (p, bridge, eventTranslator) => {
-    let uid = eventTranslator.getUidByUin(userId);
-    if (!uid) {
-      try {
-        const r = await bridge.session.getProfileService().getUidByUin("FriendsServiceImpl", [userId]);
-        uid = r?.uidInfo?.get(userId);
-        if (uid) eventTranslator.recordUinUid(userId, uid);
-      } catch {}
-    }
+    const uid = eventTranslator.getUidByUin(userId) ||
+      await lookupProfileUid(bridge, userId, { cache: eventTranslator });
     if (!uid) throw new ApiError(RTC.LOGIC, `无法解析用户 UID: ${userId}`);
 
     let result;
     try {
-      result = await bridge.session.getProfileLikeService().setBuddyProfileLike({
-        friendUid: uid,
-        sourceId: 71,
-        doLikeCount: Math.min(times, 20),
-        doLikeTollCount: 0,
-      });
+      result = await sendProfileLike(bridge, uid, Math.min(times, 20));
     } catch (e) {
       throw new ApiError(RTC.PLATFORM, e?.message || "点赞被平台拒绝");
     }
@@ -413,77 +401,40 @@ actions["qq.send_like"] = async (params, ctx) => {
 
 // ---------------------------------------------------------------- guild / channel
 
-actions.get_guild_list = async (params, ctx) => guild.getGuildList(ctx);
+function guildAction(fn) {
+  return async (params, ctx) => fn(ctx, requireId(params, "guild_id"), params);
+}
 
-actions.get_guild_info = async (params, ctx) => {
-  const guildId = requireId(params, "guild_id");
-  return guild.getGuildInfo(ctx, guildId);
-};
+function channelAction(fn) {
+  return guildAction((ctx, id, params) => fn(ctx, id, requireId(params, "channel_id"), params));
+}
 
-actions.set_guild_name = async (params, ctx) => {
-  const guildId = requireId(params, "guild_id");
-  const guildName = params?.guild_name;
-  if (typeof guildName !== "string" || !guildName.trim()) {
-    throw new ApiError(RTC.BAD_PARAM, "缺少参数 guild_name");
+function requireName(params, key) {
+  const value = params[key];
+  if (typeof value !== "string" || !value.trim()) {
+    throw new ApiError(RTC.BAD_PARAM, `缺少参数 ${key}`);
   }
-  return guild.setGuildName(ctx, guildId, guildName);
-};
+  return value;
+}
 
-actions.get_guild_member_list = async (params, ctx) => {
-  const guildId = requireId(params, "guild_id");
-  return guild.getGuildMemberList(ctx, guildId);
-};
+actions.get_guild_list = async (_, ctx) => guild.getGuildList(ctx);
+actions.get_guild_info = guildAction(guild.getGuildInfo);
+actions.get_guild_member_list = guildAction(guild.getGuildMemberList);
+actions.leave_guild = guildAction(guild.leaveGuild);
+actions.set_guild_name = guildAction((ctx, id, params) =>
+  guild.setGuildName(ctx, id, requireName(params, "guild_name")));
+actions.get_guild_member_info = guildAction((ctx, id, params) =>
+  guild.getGuildMemberInfo(ctx, id, requireId(params, "user_id")));
 
-actions.get_guild_member_info = async (params, ctx) => {
-  const guildId = requireId(params, "guild_id");
-  const userId = requireId(params, "user_id");
-  return guild.getGuildMemberInfo(ctx, guildId, userId);
-};
-
-actions.leave_guild = async (params, ctx) => {
-  const guildId = requireId(params, "guild_id");
-  return guild.leaveGuild(ctx, guildId);
-};
-
-actions.get_channel_list = async (params, ctx) => {
-  const guildId = requireId(params, "guild_id");
-  return guild.getChannelList(ctx, guildId, Boolean(params?.joined_only));
-};
-
-actions.get_channel_info = async (params, ctx) => {
-  const guildId = requireId(params, "guild_id");
-  const channelId = requireId(params, "channel_id");
-  return guild.getChannelInfo(ctx, guildId, channelId);
-};
-
-actions.set_channel_name = async (params, ctx) => {
-  const guildId = requireId(params, "guild_id");
-  const channelId = requireId(params, "channel_id");
-  const channelName = params?.channel_name;
-  if (typeof channelName !== "string" || !channelName.trim()) {
-    throw new ApiError(RTC.BAD_PARAM, "缺少参数 channel_name");
-  }
-  return guild.setChannelName(ctx, guildId, channelId, channelName);
-};
-
-actions.get_channel_member_list = async (params, ctx) => {
-  const guildId = requireId(params, "guild_id");
-  const channelId = requireId(params, "channel_id");
-  return guild.getChannelMemberList(ctx, guildId, channelId);
-};
-
-actions.get_channel_member_info = async (params, ctx) => {
-  const guildId = requireId(params, "guild_id");
-  const channelId = requireId(params, "channel_id");
-  const userId = requireId(params, "user_id");
-  return guild.getChannelMemberInfo(ctx, guildId, channelId, userId);
-};
-
-actions.leave_channel = async (params, ctx) => {
-  const guildId = requireId(params, "guild_id");
-  const channelId = requireId(params, "channel_id");
-  return guild.leaveChannel(ctx, guildId, channelId);
-};
+actions.get_channel_list = guildAction((ctx, id, params) =>
+  guild.getChannelList(ctx, id, Boolean(params.joined_only)));
+actions.get_channel_info = channelAction(guild.getChannelInfo);
+actions.get_channel_member_list = channelAction(guild.getChannelMemberList);
+actions.leave_channel = channelAction(guild.leaveChannel);
+actions.set_channel_name = channelAction((ctx, id, channel, params) =>
+  guild.setChannelName(ctx, id, channel, requireName(params, "channel_name")));
+actions.get_channel_member_info = channelAction((ctx, id, channel, params) =>
+  guild.getChannelMemberInfo(ctx, id, channel, requireId(params, "user_id")));
 
 // ---------------------------------------------------------------- dispatch
 
