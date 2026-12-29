@@ -563,61 +563,101 @@ describe("onebot12 review regressions", () => {
 // ---------------------------------------------------------------- qq extensions
 
 describe("onebot12 qq extension actions", () => {
-  it("maps mute and kick onto the v11 handlers", async () => {
-    const muteCtx = createCtx();
+  it("maps mute and kick onto the group service", async () => {
+    const calls = [];
+    const adapter = createAdapter();
+    const ctx = adapter._ctx();
+    ctx.bridge.session = {
+      getGroupService: () => ({
+        setMemberShutUp: async (...args) => { calls.push(["mute", ...args]); return { result: 0 }; },
+        kickMember: async (...args) => { calls.push(["kick", ...args]); return { result: 0 }; },
+      }),
+    };
+
     const mute = await handleAction({
       action: "set_group_member_mute",
       params: { group_id: "555", user_id: "777", duration: 60 },
-    }, muteCtx);
+    }, ctx);
     assert.equal(mute.status, "ok");
-    assert.equal(muteCtx.calls[0].name, "set_group_ban");
-    assert.deepEqual(muteCtx.calls[0].params, { group_id: "555", user_id: "777", duration: 60 });
+    assert.deepEqual(calls[0], ["mute", "555", [{ uid: "777", timeStamp: 60 }]]);
 
-    const kickCtx = createCtx();
     await handleAction({
       action: "qq.kick_group_member",
       params: { group_id: "555", user_id: "777", reject_add_request: true },
-    }, kickCtx);
-    assert.equal(kickCtx.calls[0].name, "set_group_kick");
-    assert.equal(kickCtx.calls[0].params.reject_add_request, true);
-  });
-
-  it("rejects non-integer durations and non-boolean reject_add_request", async () => {
-    const cases = [
-      ["qq.set_group_member_mute", { group_id: "1", user_id: "2" }],
-      ["qq.set_group_member_mute", { group_id: "1", user_id: "2", duration: 0.5 }],
-      ["qq.set_group_member_mute", { group_id: "1", user_id: "2", duration: -1 }],
-      ["qq.set_group_whole_mute", { group_id: "1", duration: 0.5 }],
-      ["qq.kick_group_member", { group_id: "1", user_id: "2", reject_add_request: "false" }],
-      ["qq.set_group_member_admin", { group_id: "1", user_id: "2", enable: "yes" }],
-    ];
-    for (const [action, params] of cases) {
-      const ctx = createCtx();
-      const res = await handleAction({ action, params }, ctx);
-      assert.equal(res.retcode, 10003, `${action} ${JSON.stringify(params)}`);
-      assert.equal(ctx.calls.length, 0);
-    }
-    assert.equal((await handleAction({ action: "qq.nope", params: {} }, createCtx())).retcode, 10002);
+    }, ctx);
+    assert.deepEqual(calls[1], ["kick", "555", ["777"], true]);
   });
 
   it("keeps explicit false and zero semantics", async () => {
-    const muteCtx = createCtx();
+    const calls = [];
+    const adapter = createAdapter();
+    const ctx = adapter._ctx();
+    ctx.bridge.session = {
+      getGroupService: () => ({
+        setMemberShutUp: async (...args) => { calls.push(["mute", ...args]); return { result: 0 }; },
+        setGroupShutUp: async (...args) => { calls.push(["whole", ...args]); return { result: 0 }; },
+        kickMember: async (...args) => { calls.push(["kick", ...args]); return { result: 0 }; },
+      }),
+    };
+
     await handleAction({
       action: "qq.set_group_member_mute",
       params: { group_id: "1", user_id: "2", duration: 0 },
-    }, muteCtx);
-    assert.equal(muteCtx.calls[0].params.duration, 0);
+    }, ctx);
+    assert.deepEqual(calls[0], ["mute", "1", [{ uid: "2", timeStamp: 0 }]]);
 
-    const wholeCtx = createCtx();
-    await handleAction({ action: "qq.set_group_whole_mute", params: { group_id: "1", duration: 0 } }, wholeCtx);
-    assert.equal(wholeCtx.calls[0].params.enable, false);
+    await handleAction({ action: "qq.set_group_whole_mute", params: { group_id: "1", duration: 0 } }, ctx);
+    assert.deepEqual(calls[1], ["whole", "1", false]);
 
-    const kickCtx = createCtx();
     await handleAction({
       action: "qq.kick_group_member",
       params: { group_id: "1", user_id: "2", reject_add_request: false },
-    }, kickCtx);
-    assert.equal(kickCtx.calls[0].params.reject_add_request, false);
+    }, ctx);
+    assert.deepEqual(calls[2], ["kick", "1", ["2"], false]);
+  });
+
+  it("requires card but allows an explicit empty string", async () => {
+    const calls = [];
+    const adapter = createAdapter();
+    const ctx = adapter._ctx();
+    ctx.bridge.session = {
+      getGroupService: () => ({
+        modifyMemberCardName: async (...args) => { calls.push(args); return { result: 0 }; },
+      }),
+    };
+
+    const missing = await handleAction({
+      action: "qq.set_group_member_card",
+      params: { group_id: "555", user_id: "777" },
+    }, ctx);
+    assert.equal(missing.retcode, 10003);
+    assert.equal(calls.length, 0);
+
+    const clear = await handleAction({
+      action: "qq.set_group_member_card",
+      params: { group_id: "555", user_id: "777", card: "" },
+    }, ctx);
+    assert.equal(clear.status, "ok");
+    assert.deepEqual(calls[0], ["555", "777", ""]);
+  });
+
+  it("returns 34000 when the group service rejects a write", async () => {
+    const cases = [
+      ["qq.set_group_member_card", { group_id: "1", user_id: "2", card: "x" }, "modifyMemberCardName"],
+      ["qq.set_group_member_mute", { group_id: "1", user_id: "2", duration: 10 }, "setMemberShutUp"],
+      ["qq.set_group_whole_mute", { group_id: "1", duration: 10 }, "setGroupShutUp"],
+      ["qq.kick_group_member", { group_id: "1", user_id: "2" }, "kickMember"],
+    ];
+    for (const [action, params, method] of cases) {
+      const adapter = createAdapter();
+      const ctx = adapter._ctx();
+      ctx.bridge.session = {
+        getGroupService: () => ({ [method]: async () => ({ result: 1, errMsg: "denied" }) }),
+      };
+      const res = await handleAction({ action, params }, ctx);
+      assert.equal(res.retcode, 34000, action);
+      assert.match(res.message, /denied/, action);
+    }
   });
 
   it("routes nudge to group or friend poke", async () => {

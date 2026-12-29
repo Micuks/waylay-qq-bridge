@@ -215,11 +215,37 @@ actions.delete_message = async (params, ctx) => {
 
 // ---------------------------------------------------------------- QQ 扩展动作
 
+/** 平台返回 { result: 非 0, errMsg } 视为拒绝，v12 统一报 34000。 */
+function assertPlatformResult(result, label) {
+  if (result && typeof result === "object" && result.result !== undefined && Number(result.result) !== 0) {
+    throw new ApiError(RTC.PLATFORM, result.errMsg || result.message || `${label} 被平台拒绝`);
+  }
+  return result;
+}
+
+async function callGroupService(ctx, label, fn) {
+  return runAction(ctx.adapter, async (p, bridge) => {
+    let result;
+    try {
+      result = await fn(bridge.session.getGroupService());
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      throw new ApiError(RTC.PLATFORM, e?.message || `${label} 被平台拒绝`);
+    }
+    return assertPlatformResult(result, label);
+  }, {});
+}
+
 actions["qq.set_group_member_card"] = async (params, ctx) => {
   const groupId = requireId(params, "group_id");
   const userId = requireId(params, "user_id");
-  const card = str(params?.card ?? "");
-  await ctx.callV11("set_group_card", { group_id: groupId, user_id: userId, card });
+  const card = params?.card;
+  // 漏传 card 会被内核当成空串清空名片，必须显式传（空字符串表示清空）
+  if (typeof card !== "string") {
+    throw new ApiError(RTC.BAD_PARAM, "缺少参数 card（清空请显式传空字符串）");
+  }
+  await callGroupService(ctx, "设置名片", (service) =>
+    service.modifyMemberCardName(String(groupId), String(userId), card));
   return null;
 };
 
@@ -255,7 +281,8 @@ actions["qq.set_group_member_mute"] = async (params, ctx) => {
   if (!Number.isInteger(duration) || duration < 0) {
     throw new ApiError(RTC.BAD_PARAM, "duration 必须是非负整数（秒）");
   }
-  await ctx.callV11("set_group_ban", { group_id: groupId, user_id: userId, duration });
+  await callGroupService(ctx, "设置禁言", (service) =>
+    service.setMemberShutUp(String(groupId), [{ uid: String(userId), timeStamp: duration }]));
   return null;
 };
 
@@ -268,7 +295,8 @@ actions["qq.set_group_whole_mute"] = async (params, ctx) => {
   if (!Number.isInteger(duration) || duration < 0) {
     throw new ApiError(RTC.BAD_PARAM, "duration 必须是非负整数（秒）");
   }
-  await ctx.callV11("set_group_whole_ban", { group_id: groupId, enable: duration > 0 });
+  await callGroupService(ctx, "设置全员禁言", (service) =>
+    service.setGroupShutUp(String(groupId), duration > 0));
   return null;
 };
 
@@ -280,11 +308,8 @@ actions["qq.kick_group_member"] = async (params, ctx) => {
   if (reject !== undefined && typeof reject !== "boolean") {
     throw new ApiError(RTC.BAD_PARAM, "reject_add_request 必须是布尔值");
   }
-  await ctx.callV11("set_group_kick", {
-    group_id: groupId,
-    user_id: userId,
-    reject_add_request: reject === true,
-  });
+  await callGroupService(ctx, "踢出成员", (service) =>
+    service.kickMember(String(groupId), [String(userId)], reject === true));
   return null;
 };
 
