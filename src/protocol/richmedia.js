@@ -85,6 +85,20 @@ function detectImageMeta(buf) {
   };
 }
 
+function writeImageInfo(fi, meta) {
+  fi.varint(1, meta.size);
+  fi.string(2, meta.md5Hex);
+  fi.string(3, meta.sha1Hex);
+  fi.string(4, `${meta.md5Hex.toUpperCase()}.${meta.ext}`);
+  fi.message(5, (ft) => {
+    ft.varint(1, 1);
+    ft.varint(2, meta.picFormat);
+  });
+  fi.varint(6, meta.width);
+  fi.varint(7, meta.height);
+  fi.varint(9, 1); // original
+}
+
 function buildNtv2UploadReq({
   requestId,
   oidbService,
@@ -92,8 +106,9 @@ function buildNtv2UploadReq({
   businessType,
   isGroup,
   groupUin,
-  selfUid,
+  targetUid,
   fileInfoBuilder,
+  thumbnail,
   compatQMsgSceneType,
   extBizInfoBuilder,
 }) {
@@ -112,7 +127,7 @@ function buildNtv2UploadReq({
         } else {
           scene.message(201, (c2c) => {
             c2c.varint(1, 2);
-            c2c.string(2, String(selfUid || ""));
+            c2c.string(2, String(targetUid || ""));
           });
         }
       });
@@ -123,6 +138,12 @@ function buildNtv2UploadReq({
         info.message(1, fileInfoBuilder);
         info.varint(2, 0);
       });
+      if (thumbnail) {
+        up.message(1, (info) => {
+          info.message(1, (fi) => writeImageInfo(fi, thumbnail));
+          info.varint(2, 100);
+        });
+      }
       up.bool(2, true); // tryFastUploadCompleted
       up.bool(3, false); // srvSendMsg
       up.varint(4, crypto.randomBytes(8).readBigUInt64BE(0) & 0x7fffffffffffffffn);
@@ -142,19 +163,21 @@ function parseNtv2UploadResp(payloadBuf) {
   }
   const up = resp.message(2);
   if (!up) throw new Error("NTV2RichMedia response missing upload body");
-  return {
+  const thumbnail = up.messages(10).find((sub) => sub.int32(1) === 100);
+  const parseIp = (v) => ({
+    outIP: v.uint32(1), outPort: v.uint32(2),
+    inIP: v.uint32(3), inPort: v.uint32(4),
+  });
+  const upload = {
     uKey: up.string(1),
     uKeyTtlSecond: up.int32(2),
-    ipv4s: up.messages(3).map((v) => ({
-      outIP: v.uint32(1),
-      outPort: v.uint32(2),
-      inIP: v.uint32(3),
-      inPort: v.uint32(4),
-    })),
+    ipv4s: up.messages(3).map(parseIp),
     msgSeq: Number(up.varint(5) || 0n),
     msgInfoBuf: up.bytes(6),
     compatQMsg: up.bytes(8),
   };
+  if (thumbnail) upload.thumbnail = { uKey: thumbnail.string(2), ipv4s: thumbnail.messages(4).map(parseIp) };
+  return upload;
 }
 
 /**
@@ -171,21 +194,9 @@ async function uploadImageAndBuildElems({ client, highway, data, isGroup, groupU
     businessType: 1,
     isGroup,
     groupUin,
-    selfUid: client.session.uid,
+    targetUid: client.session.uid,
     compatQMsgSceneType: isGroup ? 2 : 1,
-    fileInfoBuilder: (fi) => {
-      fi.varint(1, meta.size);
-      fi.string(2, meta.md5Hex);
-      fi.string(3, meta.sha1Hex);
-      fi.string(4, `${meta.md5Hex.toUpperCase()}.${meta.ext}`);
-      fi.message(5, (ft) => {
-        ft.varint(1, 1);
-        ft.varint(2, meta.picFormat);
-      });
-      fi.varint(6, meta.width);
-      fi.varint(7, meta.height);
-      fi.varint(9, 1); // original
-    },
+    fileInfoBuilder: (fi) => writeImageInfo(fi, meta),
     extBizInfoBuilder: (ext) => {
       ext.message(1, (pic) => {
         pic.varint(1, subType);
@@ -210,20 +221,68 @@ async function uploadImageAndBuildElems({ client, highway, data, isGroup, groupU
     });
   }
 
+  return { elems: mediaElems(uploadResp, isGroup ? 20 : 10, isGroup ? 8 : 4), meta, uploadResp };
+}
+
+function mediaElems(upload, businessType, compatField) {
   const elems = [];
-  if (uploadResp.compatQMsg.length > 0) {
-    elems.push(encodePb((w) => w.bytes(isGroup ? 8 : 4, uploadResp.compatQMsg)));
+  if (compatField && upload.compatQMsg.length) {
+    elems.push(encodePb((w) => w.bytes(compatField, upload.compatQMsg)));
   }
-  elems.push(
-    encodePb((w) => {
-      w.message(53, (ce) => {
-        ce.varint(1, 48);
-        ce.bytes(2, uploadResp.msgInfoBuf);
-        ce.varint(3, isGroup ? 20 : 10);
-      });
-    })
-  );
-  return { elems, meta, uploadResp };
+  elems.push(encodePb((w) => w.message(53, (ce) => {
+    ce.varint(1, 48);
+    ce.bytes(2, upload.msgInfoBuf);
+    ce.varint(3, businessType);
+  })));
+  return elems;
+}
+
+async function uploadVideoAndBuildElems({ client, highway, data, thumbnail, durationSec, isGroup, groupUin, peerUid }) {
+  if (!data.length || !thumbnail.length) throw new Error("Empty video or thumbnail");
+  const md5Buf = md5(data);
+  const sha1Buf = crypto.createHash("sha1").update(data).digest();
+  const cover = detectImageMeta(thumbnail);
+  const req = buildNtv2UploadReq({
+    requestId: 3,
+    oidbService: 100,
+    requestType: 2,
+    businessType: 2,
+    isGroup,
+    groupUin,
+    targetUid: peerUid,
+    compatQMsgSceneType: 2,
+    fileInfoBuilder: (fi) => {
+      fi.varint(1, data.length);
+      fi.string(2, md5Buf.toString("hex"));
+      fi.string(3, sha1Buf.toString("hex"));
+      fi.string(4, "video.mp4");
+      fi.message(5, (ft) => ft.varint(1, 2));
+      fi.varint(8, durationSec);
+    },
+    thumbnail: cover,
+    extBizInfoBuilder: (ext) => ext.message(2, (v) => v.bytes(3, [0x80, 0x01, 0x00])),
+  });
+
+  const upload = parseNtv2UploadResp(await client.callOidb(isGroup ? 0x11ea : 0x11e9, 100, req, { reserved: true }));
+  const bodies = decodePb(upload.msgInfoBuf).messages(1);
+  if (!bodies[0]?.message(1)?.string(2) || !bodies[1]?.message(1)?.string(2)) {
+    throw new Error("Video upload response missing video or thumbnail ID");
+  }
+  // QQ can deduplicate the video and its cover independently.
+  if (upload.uKey) {
+    await highway.uploadVideo({ data, md5Buf, sha1Buf, uploadResp: upload, isGroup });
+  }
+  if (upload.thumbnail?.uKey) {
+    await highway.uploadVideo({
+      data: thumbnail,
+      md5Buf: cover.md5Buf,
+      sha1Buf: cover.sha1Buf,
+      uploadResp: { ...upload.thumbnail, msgInfoBuf: upload.msgInfoBuf },
+      isGroup,
+      isThumbnail: true,
+    });
+  }
+  return mediaElems(upload, isGroup ? 21 : 11, 19);
 }
 
 /**
@@ -245,7 +304,7 @@ async function uploadRecordAndBuildElems({ client, highway, data, isGroup, group
     businessType: 3,
     isGroup,
     groupUin,
-    selfUid: client.session.uid,
+    targetUid: client.session.uid,
     compatQMsgSceneType: isGroup ? 2 : 1,
     fileInfoBuilder: (fi) => {
       fi.varint(1, buf.length);
@@ -279,16 +338,7 @@ async function uploadRecordAndBuildElems({ client, highway, data, isGroup, group
     });
   }
 
-  const elems = [
-    encodePb((w) => {
-      w.message(53, (ce) => {
-        ce.varint(1, 48);
-        ce.bytes(2, uploadResp.msgInfoBuf);
-        ce.varint(3, isGroup ? 22 : 12);
-      });
-    }),
-  ];
-  return { elems, uploadResp };
+  return { elems: mediaElems(uploadResp, isGroup ? 22 : 12), uploadResp };
 }
 
 /**
@@ -481,6 +531,7 @@ module.exports = {
   detectImageMeta,
   parseNtv2UploadResp,
   uploadImageAndBuildElems,
+  uploadVideoAndBuildElems,
   uploadRecordAndBuildElems,
   getRichMediaDownloadUrl,
   parseMsgInfoElem,
