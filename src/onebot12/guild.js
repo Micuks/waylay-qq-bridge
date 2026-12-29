@@ -297,6 +297,7 @@ async function getChannelInfo(ctx, guildId, channelId) {
 }
 
 async function setChannelName(ctx, guildId, channelId, channelName) {
+  assertOnline(ctx, "set_channel_name");
   const epoch = sessionEpoch(ctx);
   await callService(
     ctx,
@@ -330,6 +331,7 @@ async function getChannelMemberInfo(ctx, guildId, channelId, userId) {
 }
 
 async function leaveChannel(ctx, guildId, channelId) {
+  assertOnline(ctx, "leave_channel");
   const epoch = sessionEpoch(ctx);
   await callService(ctx, ["quitChannel", "leaveChannel"], [guildId, channelId], "GuildService.quitChannel");
   assertSession(ctx, epoch, "leave_channel");
