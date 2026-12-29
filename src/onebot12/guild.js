@@ -78,6 +78,13 @@ function sessionEpoch(ctx) {
   return epoch === undefined || epoch === null ? null : epoch;
 }
 
+/** 写操作前确认账号仍在线；离线时内核调用会静默失败或打到旧会话。 */
+function assertOnline(ctx, action) {
+  if (ctx?.bridge?.isOnline?.() === false) {
+    throw new ApiError(RTC.PLATFORM, `当前不在线，${action} 请求已拒绝`);
+  }
+}
+
 function assertSession(ctx, epoch, action) {
   if (epoch === null) return;
   if (ctx?.bridge?._sessionEpoch !== epoch) {
@@ -186,16 +193,18 @@ async function getGuildInfo(ctx, guildId) {
 }
 
 async function setGuildName(ctx, guildId, guildName) {
+  assertOnline(ctx, "set_guild_name");
   const epoch = sessionEpoch(ctx);
   await callService(ctx, ["setGuildName", "modifyGuildName"], [guildId, guildName], "GuildService.setGuildName");
   assertSession(ctx, epoch, "set_guild_name");
   return null;
 }
 
-async function getGuildMemberList(ctx, guildId) {
+async function collectGuildMembers(ctx, guildId) {
   const epoch = sessionEpoch(ctx);
   const members = [];
   let start = 0;
+  let complete = false;
 
   for (let page = 0; page < MAX_MEMBER_PAGES; page++) {
     const result = await callService(
@@ -211,25 +220,41 @@ async function getGuildMemberList(ctx, guildId) {
       .filter((m) => m.user_id);
     members.push(...pageMembers);
 
-    if (!readHasMore(result)) break;
+    if (!readHasMore(result)) {
+      complete = true;
+      break;
+    }
     const next = readNextStart(result);
     start = next !== null ? next : start + (pageMembers.length || MEMBER_PAGE_SIZE);
     if (!pageMembers.length) break; // 有 hasMore 却没有新数据，避免死循环
   }
 
+  return { members, complete };
+}
+
+async function getGuildMemberList(ctx, guildId) {
+  const { members } = await collectGuildMembers(ctx, guildId);
   return members;
 }
 
 async function getGuildMemberInfo(ctx, guildId, userId) {
   const epoch = sessionEpoch(ctx);
-  const members = await getGuildMemberList(ctx, guildId);
+  const { members, complete } = await collectGuildMembers(ctx, guildId);
   assertSession(ctx, epoch, "get_guild_member_info");
   const found = members.find((m) => m.user_id === str(userId));
-  if (!found) throw new ApiError(RTC.LOGIC, `群组成员不存在: ${userId}`);
-  return found;
+  if (found) return found;
+  if (!complete) {
+    // 分页上限截断时列表不完整，不能断言成员不存在
+    throw new ApiError(
+      RTC.PLATFORM,
+      `成员列表超过 ${MAX_MEMBER_PAGES} 页分页上限，结果不完整，无法确认成员是否存在: ${userId}`
+    );
+  }
+  throw new ApiError(RTC.LOGIC, `群组成员不存在: ${userId}`);
 }
 
 async function leaveGuild(ctx, guildId) {
+  assertOnline(ctx, "leave_guild");
   const epoch = sessionEpoch(ctx);
   await callService(ctx, ["quitGuild", "leaveGuild"], [guildId], "GuildService.quitGuild");
   assertSession(ctx, epoch, "leave_guild");

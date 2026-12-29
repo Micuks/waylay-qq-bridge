@@ -211,11 +211,17 @@ actions.send_message = async (params, ctx) => {
     const guildId = requireId(params, "guild_id");
     const channelId = requireId(params, "channel_id");
     const peer = guild.channelPeer(guildId, channelId);
-    result = await runAction(
-      ctx,
-      (p, bridgeCtx, eventTranslator) => sendMessage(peer, segments, bridgeCtx, eventTranslator),
-      {}
-    );
+    try {
+      result = await runAction(
+        ctx,
+        (p, bridgeCtx, eventTranslator) => sendMessage(peer, segments, bridgeCtx, eventTranslator, { strict: true }),
+        {}
+      );
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      // 平台明确拒绝（sendMsg result > 0）时按 34000 返回，保留拒绝原因
+      throw new ApiError(RTC.PLATFORM, e?.message || "发送频道消息被平台拒绝");
+    }
   } else {
     throw new ApiError(RTC.UNSUPPORTED_PARAM, `不支持的 detail_type: ${detailType}`);
   }

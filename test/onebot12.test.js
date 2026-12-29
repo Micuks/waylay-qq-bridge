@@ -1260,4 +1260,93 @@ describe("onebot12 channel review regressions", () => {
     assert.equal(res.status, "ok");
     assert.deepEqual(recalled.peer, { chatType: 3, peerUid: "67890", guildId: "12345" });
   });
+  it("fails channel sends when sendMsg explicitly rejects, but keeps async media path", async () => {
+    const makeCtx = (sendResult, translatorOverride) => {
+      const bridge = {
+        ...createMockBridge(),
+        session: {
+          getGuildService: () => ({}),
+          getMsgService: () => ({
+            sendMsg: async () => sendResult,
+            getRichMediaFilePathForGuild: () => "",
+          }),
+        },
+      };
+      const translator = new EventTranslator(bridge);
+      if (translatorOverride) translatorOverride(translator);
+      return {
+        adapter: {},
+        bridge,
+        eventTranslator: translator,
+        selfId: "10001",
+        isOnline: () => true,
+        callV11: async () => ({}),
+      };
+    };
+    const params = {
+      detail_type: "channel",
+      guild_id: "1",
+      channel_id: "2",
+      message: [{ type: "text", data: { text: "hi" } }],
+    };
+
+    const denied = await handleAction({ action: "send_message", params }, makeCtx({ result: 1, errMsg: "denied" }));
+    assert.equal(denied.retcode, 34000);
+    assert.match(denied.message, /denied/);
+
+    let mediaCtx;
+    const asyncMedia = await handleAction({ action: "send_message", params }, mediaCtx = makeCtx({ result: -1 }, (translator) => {
+      translator.waitForSendMsg = () => ({ promise: Promise.resolve({ msgId: "42" }), cancel() {} });
+    }));
+    assert.equal(asyncMedia.status, "ok");
+    assert.equal(mediaCtx.eventTranslator.resolveShortId(Number(asyncMedia.data.message_id)), "42");
+  });
+
+  it("blocks leave_guild while the account is offline", async () => {
+    let quitCalls = 0;
+    const ctx = createCtx();
+    ctx.bridge = {
+      ...createMockBridge(),
+      isOnline: () => false,
+      session: {
+        getGuildService: () => ({
+          quitGuild: async () => { quitCalls++; return { result: 0 }; },
+        }),
+      },
+    };
+    const res = await handleAction({ action: "leave_guild", params: { guild_id: "1" } }, ctx);
+    assert.equal(res.retcode, 34000);
+    assert.equal(quitCalls, 0);
+  });
+
+  it("flags incomplete member lists instead of claiming a member is missing", async () => {
+    const total = 20001;
+    const ctx = createCtx();
+    ctx.bridge = {
+      ...createMockBridge(),
+      session: {
+        getGuildService: () => ({
+          getGuildMemberList: async (guildId, start) => {
+            const count = Math.max(0, Math.min(200, total - start));
+            return {
+              result: 0,
+              members: Array.from({ length: count }, (_, i) => ({ tinyId: String(start + i + 1) })),
+              hasMore: start + count < total,
+            };
+          },
+        }),
+      },
+    };
+
+    const list = await handleAction({ action: "get_guild_member_list", params: { guild_id: "1" } }, ctx);
+    assert.equal(list.data.length, 100 * 200);
+
+    const info = await handleAction({
+      action: "get_guild_member_info",
+      params: { guild_id: "1", user_id: "20001" },
+    }, ctx);
+    assert.equal(info.retcode, 34000);
+    assert.match(info.message, /结果不完整/);
+  });
+
 });

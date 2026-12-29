@@ -335,12 +335,12 @@ function serializePeerSend(key, task) {
   return run;
 }
 
-async function sendMessage(peer, message, bridge, eventTranslator) {
+async function sendMessage(peer, message, bridge, eventTranslator, options = {}) {
   const key = `${peer.chatType}:${peer.peerUid}`;
-  return serializePeerSend(key, () => _sendMessage(peer, message, bridge, eventTranslator));
+  return serializePeerSend(key, () => _sendMessage(peer, message, bridge, eventTranslator, options));
 }
 
-async function _sendMessage(peer, message, bridge, eventTranslator) {
+async function _sendMessage(peer, message, bridge, eventTranslator, options = {}) {
   if (!bridge.session) throw new Error("Session not ready");
 
   // Build UID+name resolver for @ mentions (async pre-resolve, then sync pass to converter)
@@ -464,6 +464,13 @@ async function _sendMessage(peer, message, bridge, eventTranslator) {
     const msgService = bridge.session.getMsgService();
     const result = await msgService.sendMsg("0", peer, elements, new Map());
     console.log("[onebot-actions] sendMsg result:", JSON.stringify(result)?.substring(0, 200));
+
+    // 明确拒绝（result 为正数）直接失败；-1 是异步媒体上传，仍走 onAddSendMsg
+    const resultCode = Number(result?.result);
+    if (options.strict && Number.isFinite(resultCode) && resultCode > 0) {
+      if (sendWaiter) sendWaiter.cancel();
+      throw new Error(result.errMsg || "发送消息被平台拒绝");
+    }
 
     // NTQQ's sendMsg usually returns { result: 0, errMsg: "" } without a msgId
     // (or -1 for async BDH media uploads); the real msgId arrives via onAddSendMsg.

@@ -59,14 +59,14 @@ Docker Compose 默认不映射 3002；启用正向 WS 时请自行在 `ports` �
 | `get_group_member_list` | `group_id` | 群成员列表 |
 | `set_group_name` | `group_id`, `group_name` | 设置群名 |
 | `leave_group` | `group_id` | 退群；`is_dismiss=true` 返回 `10004`（内核无解散群能力，暂不支持） |
-| `send_message` | `detail_type`, `group_id`/`user_id`/`guild_id`+`channel_id`, `message` | `detail_type` 支持 `group`、`private`、`channel` |
+| `send_message` | `detail_type`, `group_id`/`user_id`/`guild_id`+`channel_id`, `message` | `detail_type` 支持 `group`、`private`、`channel`；频道消息被平台明确拒绝时返回 `34000`，异步媒体上传仍等 `onAddSendMsg` |
 | `delete_message` | `message_id` | 撤回（含频道消息）；无法定位消息时返回 `35000`，平台拒绝时返回 `34000` |
 | `get_guild_list` | — | 群组（Guild）列表 |
 | `get_guild_info` | `guild_id` | 群组信息 |
 | `set_guild_name` | `guild_id`, `guild_name` | 设置群组名称 |
-| `get_guild_member_list` | `guild_id` | 群组成员列表 |
-| `get_guild_member_info` | `guild_id`, `user_id` | 群组成员信息 |
-| `leave_guild` | `guild_id` | 退出群组 |
+| `get_guild_member_list` | `guild_id` | 群组成员列表；每页 200 人，最多 100 页，超出时结果可能不完整 |
+| `get_guild_member_info` | `guild_id`, `user_id` | 群组成员信息；分页被上限截断且未找到时返回 `34000` 并说明结果不完整 |
+| `leave_guild` | `guild_id` | 退出群组；离线时返回 `34000` |
 | `get_channel_list` | `guild_id`, `joined_only` | 频道列表 |
 | `get_channel_info` | `guild_id`, `channel_id` | 频道信息 |
 | `set_channel_name` | `guild_id`, `channel_id`, `channel_name` | 设置频道名称 |
