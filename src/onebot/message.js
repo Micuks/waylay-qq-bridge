@@ -6,9 +6,10 @@ const crypto = require("crypto");
 const http = require("http");
 const https = require("https");
 const { pipeline } = require("stream/promises");
-const { exec } = require("child_process");
+const { exec, execFile } = require("child_process");
 const { promisify } = require("util");
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 const { VERSION } = require("../version");
 const { signMusicCard } = require("../music-sign");
 
@@ -533,6 +534,7 @@ async function convertSegment(seg, uidResolver, options) {
       const fileRef = seg.data?.file || "";
       const resolved = await resolveMediaFile(fileRef, "mp4");
       if (!resolved) {
+        if (options?.strictVideo) throw new Error("Could not resolve video file");
         console.warn("[message] Could not resolve video:", fileRef.substring(0, 80));
         return null;
       }
@@ -676,10 +678,9 @@ const PLACEHOLDER_PNG = Buffer.from(
 async function generateVideoThumb(videoPath, videoMd5) {
   const thumbPath = path.join(TEMP_DIR, `${videoMd5}_thumb.png`);
   try {
-    await execAsync(
-      `ffmpeg -y -i "${videoPath}" -ss 00:00:01 -vframes 1 -vf scale=320:-1 "${thumbPath}" 2>/dev/null`,
-      { timeout: 10000 }
-    );
+    await execFileAsync("ffmpeg", [
+      "-y", "-i", videoPath, "-ss", "00:00:01", "-vframes", "1", "-vf", "scale=320:-1", thumbPath,
+    ], { timeout: 10000 });
     const buf = fs.readFileSync(thumbPath);
     const md5 = crypto.createHash("md5").update(buf).digest("hex");
     const dim = getImageDimensions(buf);
@@ -695,10 +696,9 @@ async function generateVideoThumb(videoPath, videoMd5) {
 /** Get video duration in seconds via ffprobe. Returns default if unavailable. */
 async function getVideoDuration(filePath) {
   try {
-    const { stdout } = await execAsync(
-      `ffprobe -v error -show_entries format=duration -of csv=p=0 "${filePath}" 2>/dev/null`,
-      { timeout: 5000 }
-    );
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", filePath,
+    ], { timeout: 5000 });
     return Math.round(parseFloat(stdout.trim())) || 15;
   } catch {
     return 15;

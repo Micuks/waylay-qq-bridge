@@ -26,7 +26,7 @@ const { EncryptType, EMPTY_KEY } = require("../src/protocol/sso");
 const { decodeOidb } = require("../src/protocol/system");
 const { intToIpString, packHighwayFrame, unpackHighwayFrame, HighwayUploader } = require("../src/protocol/highway");
 const { detectImageMeta, uploadImageAndBuildElems, uploadRecordAndBuildElems, getRichMediaDownloadUrl, parseMsgInfoElem, sendLongMsg, recvLongMsg } = require("../src/protocol/richmedia");
-const { decodePushMsg, PushMsgType } = require("../src/protocol/message");
+const { decodePushMsg, PushMsgType, encodeOutgoingElementsAsync } = require("../src/protocol/message");
 const oidb = require("../src/protocol/oidb");
 const { SessionStore } = require("../src/protocol/session-store");
 const { SignClient } = require("../src/protocol/sign");
@@ -194,6 +194,54 @@ describe("Protocol Phase 3 rich media, Highway, LongMsg, and notices", () => {
     assert.equal(uploadedChunks.length, 3); // 10 + 10 + 5
     assert.deepEqual(uploadedChunks.map((c) => c.offset), [0, 10, 20]);
     assert.equal(uploadedChunks[0].cmd, 1004);
+  });
+
+  test("protocol video keeps mixed text, uploads both parts and honors fast upload", async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waylay-video-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const filePath = path.join(dir, "clip.mp4");
+    const thumb = path.join(dir, "thumb.png");
+    fs.writeFileSync(filePath, Buffer.alloc(1024 * 1024 + 1, 0xab));
+    fs.writeFileSync(thumb, makeFakePng());
+    const video = { videoElement: { filePath, fileTime: 3, thumbPath: new Map([[0, thumb]]) } };
+    const text = { textElement: { content: "caption" } };
+    const highway = new HighwayUploader({});
+    const uploads = [];
+    highway.uploadBuffer = async ({ cmd, extendInfo }) => {
+      const ext = decodePb(extendInfo);
+      uploads.push([cmd, ext.string(1), ext.string(2)]);
+      if (cmd === 1005) {
+        const hashes = ext.message(11).bytesList(1);
+        assert.equal(hashes.length, 2);
+        assert.equal(hashes[0].toString("hex"), "1b144e9300db1d95e4471042b060d98f320c94c6");
+      }
+    };
+    const client = {};
+    client.callOidb = async (cmd, svc, req) => {
+      const root = decodePb(req);
+      const scene = root.message(1).message(2);
+      const group = scene.int32(200) === 2;
+      assert.deepEqual([cmd, svc], [group ? 0x11ea : 0x11e9, 100]);
+      assert.equal(group ? scene.message(202).int32(1) : scene.message(201).string(2), group ? 42 : "u_peer");
+      const files = root.message(2).messages(1);
+      assert.deepEqual(files.map((f) => [f.int32(2), f.message(1).message(5).int32(1)]), [[0, 2], [100, 1]]);
+      return encodePb(w => w.message(2, up => {
+        up.message(6, info => {
+          for (const id of ["clip", "cover"]) info.message(1, b => b.message(1, i => i.string(2, id)));
+        });
+        if (group) up.string(1, "v").message(10, sub => sub.varint(1, 100).string(2, "t"));
+      }));
+    };
+    const options = { client, highway, isGroup: true, groupUin: 42 };
+    const mixed = await encodeOutgoingElementsAsync([text, video], options);
+    assert.equal(mixed.length, 2);
+    assert.equal(decodePb(mixed[0]).message(1).string(1), "caption");
+    assert.equal(decodePb(mixed[1]).message(53).int32(3), 21);
+    const direct = await encodeOutgoingElementsAsync([video], { client, highway, isGroup: false, peerUid: "u_peer" });
+    assert.equal(decodePb(direct[0]).message(53).int32(3), 11);
+    assert.deepEqual(uploads, [[1005, "clip", "v"], [1006, "cover", "t"]]);
+    highway.uploadBuffer = async () => { throw new Error("upload failed"); };
+    await assert.rejects(encodeOutgoingElementsAsync([text, video], options), /upload failed/);
   });
 
   test("uploadImageAndBuildElems + parseMsgInfoElem + getRichMediaDownloadUrl + sendLongMsg/recvLongMsg", async () => {

@@ -181,6 +181,7 @@ class ProtocolSession {
           highway: this.highway,
           isGroup,
           groupUin,
+          peerUid: peer.peerUid,
           resolveUid: (u) => this._resolveUid(u),
         });
         if (pbElems.length === 0) {
@@ -312,6 +313,7 @@ class ProtocolSession {
             highway: this.highway,
             isGroup,
             groupUin: isGroup ? peerUin : 0,
+            peerUid,
             resolveUid: (u) => this._resolveUid(u),
           });
           commonMsgBufs.push(

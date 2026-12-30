@@ -8,6 +8,7 @@ const { RequestType, EncryptType } = require("./sso");
 const {
   parseMsgInfoElem,
   uploadImageAndBuildElems,
+  uploadVideoAndBuildElems,
   uploadRecordAndBuildElems,
 } = require("./richmedia");
 
@@ -594,10 +595,10 @@ function encodeNtElementsToPb(elements, { resolveUid = () => "" } = {}) {
 }
 
 /**
- * Encode all outgoing NTQQ elements including images (`picElement`) and voice (`pttElement`),
+ * Encode all outgoing NTQQ elements including images, video and voice,
  * performing NTV2 RichMedia Oidb + Highway BDH uploads as needed.
  */
-async function encodeOutgoingElementsAsync(elements, { client, highway, isGroup, groupUin = 0, resolveUid = () => "" }) {
+async function encodeOutgoingElementsAsync(elements, { client, highway, isGroup, groupUin = 0, peerUid, resolveUid = () => "" }) {
   const pbElems = [];
   for (const el of elements || []) {
     if (el.picElement) {
@@ -615,6 +616,20 @@ async function encodeOutgoingElementsAsync(elements, { client, highway, isGroup,
         groupUin,
         subType: Number(pe.picSubType) || 0,
         summary: pe.summary || "",
+      });
+      pbElems.push(...elems);
+    } else if (el.videoElement) {
+      const video = el.videoElement;
+      const thumbPath = video.thumbPath?.get(0);
+      if (!video.filePath || !thumbPath) throw new Error("Missing video or thumbnail path");
+      const [data, thumbnail] = await Promise.all([
+        fs.promises.readFile(video.filePath),
+        fs.promises.readFile(thumbPath),
+      ]);
+      const elems = await uploadVideoAndBuildElems({
+        client, highway, isGroup, groupUin, data, thumbnail,
+        peerUid: isGroup ? "" : resolveUid(peerUid) || peerUid,
+        durationSec: video.fileTime,
       });
       pbElems.push(...elems);
     } else if (el.pttElement) {

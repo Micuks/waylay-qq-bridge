@@ -88,11 +88,52 @@ async function fetchHighwayInfo(client) {
   return { sigSession, sessionKey, servers };
 }
 
-function buildNtv2HighwayExt(uploadResp, sha1Buf) {
+// Highway video hashes include the unpadded SHA-1 state (little-endian words)
+// after each full MiB, then the regular file digest. Hash.copy().digest() pads.
+async function videoHashes(data, digest) {
+  const hashes = [];
+  const state = new Int32Array([0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]);
+  const words = new Int32Array(80);
+  const rol = (v, n) => (v << n) | (v >>> (32 - n));
+  for (let end = HIGHWAY_MAX_BLOCK_SIZE; end <= data.length; end += HIGHWAY_MAX_BLOCK_SIZE) {
+    for (let offset = end - HIGHWAY_MAX_BLOCK_SIZE; offset < end; offset += 64) {
+      for (let i = 0; i < 16; i++) words[i] = data.readInt32BE(offset + i * 4);
+      for (let i = 16; i < 80; i++) {
+        words[i] = rol(words[i - 3] ^ words[i - 8] ^ words[i - 14] ^ words[i - 16], 1);
+      }
+      let a = state[0], b = state[1], c = state[2], d = state[3], e = state[4];
+      for (let i = 0; i < 80; i++) {
+        let f;
+        if (i < 20) f = ((b & c) | (~b & d)) + 0x5a827999;
+        else if (i < 40) f = (b ^ c ^ d) + 0x6ed9eba1;
+        else if (i < 60) f = ((b & c) | (b & d) | (c & d)) + 0x8f1bbcdc;
+        else f = (b ^ c ^ d) + 0xca62c1d6;
+        const next = (rol(a, 5) + f + e + words[i]) | 0;
+        e = d;
+        d = c;
+        c = rol(b, 30);
+        b = a;
+        a = next;
+      }
+      state[0] += a;
+      state[1] += b;
+      state[2] += c;
+      state[3] += d;
+      state[4] += e;
+    }
+    const bytes = Buffer.alloc(20);
+    state.forEach((word, i) => bytes.writeInt32LE(word, i * 4));
+    hashes.push(bytes);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  hashes.push(digest);
+  return hashes;
+}
+
+function buildNtv2HighwayExt(uploadResp, hashes, index = 0) {
   const msgInfo = decodePb(uploadResp.msgInfoBuf);
   const bodiesRaw = msgInfo.bytesList(1);
-  const firstBody = msgInfo.messages(1)[0];
-  const fileUuid = firstBody?.message(1)?.string(2) || "";
+  const fileUuid = msgInfo.messages(1)[index]?.message(1)?.string(2) || "";
 
   return encodePb((w) => {
     w.string(1, fileUuid);
@@ -113,7 +154,7 @@ function buildNtv2HighwayExt(uploadResp, sha1Buf) {
     }
     w.varint(10, HIGHWAY_MAX_BLOCK_SIZE);
     w.message(11, (h) => {
-      h.bytes(1, sha1Buf);
+      for (const hash of Array.isArray(hashes) ? hashes : [hashes]) h.bytes(1, hash);
     });
   });
 }
@@ -228,6 +269,16 @@ class HighwayUploader {
       data,
       fileMd5: md5Buf,
       extendInfo: ext,
+    });
+  }
+
+  async uploadVideo({ data, md5Buf, sha1Buf, uploadResp, isGroup, isThumbnail = false }) {
+    const hashes = isThumbnail ? [sha1Buf] : await videoHashes(data, sha1Buf);
+    await this.uploadBuffer({
+      cmd: (isGroup ? 1005 : 1001) + (isThumbnail ? 1 : 0),
+      data,
+      fileMd5: md5Buf,
+      extendInfo: buildNtv2HighwayExt(uploadResp, hashes, isThumbnail ? 1 : 0),
     });
   }
 

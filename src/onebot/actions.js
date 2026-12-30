@@ -387,7 +387,7 @@ async function _sendMessage(peer, message, bridge, eventTranslator, options = {}
   }
 
   const uidResolver = atResolveMap.size > 0 ? (uin) => atResolveMap.get(uin) || { uid: "", name: null } : null;
-  const elements = await oneBotToNt(message, uidResolver);
+  const elements = await oneBotToNt(message, uidResolver, { strictVideo: bridge.session.isProtocolSession });
   if (!elements.length) throw new Error("Empty message");
 
   // Resolve reply elements: convert OneBot short ID -> real NTQQ msgId
@@ -625,7 +625,7 @@ async function sendForwardMsg(messages, destPeer, bridge, eventTranslator) {
     for (const node of messages) {
       const content = extractNodeContent(node);
       if (!content || content.length === 0) continue;
-      const elements = await oneBotToNt(content);
+      const elements = await oneBotToNt(content, null, { strictVideo: true });
       if (!elements.length) continue;
       builtNodes.push({
         uin: node.user_id || node.uin || node.data?.user_id || node.data?.uin || bridge.selfInfo?.uin || 10000,
