@@ -13,9 +13,11 @@ const PUSH_DEDUP_LIMIT = 2048;
  * Framed TCP transport for QQ MSF servers.
  *
  * Handles:
- *   - 4-byte big-endian inclusive length framing across TCP chunks
+ *   - 4-byte big-endian inclusive length framing across TCP chunks without
+ *     repeatedly concatenating the whole receive buffer
  *   - Request/response correlation by SSO sequence number with timeouts
- *   - Server push dispatch with duplicate sequence filtering
+ *   - Server push dispatch with duplicate sequence filtering scoped to one
+ *     connection generation
  *   - Clean teardown and disconnect notifications
  */
 class MsfTransport extends EventEmitter {
@@ -35,7 +37,10 @@ class MsfTransport extends EventEmitter {
 
     this.socket = null;
     this.connected = false;
-    this._rxBuf = Buffer.alloc(0);
+    this._rxChunks = [];
+    this._rxStart = 0;
+    this._rxHead = 0;
+    this._rxLength = 0;
     this._pending = new Map(); // seq -> { resolve, reject, timer }
     this._pushSeen = new Set();
     this._pushQueue = [];
@@ -73,7 +78,12 @@ class MsfTransport extends EventEmitter {
         sock.setNoDelay?.(true);
         this.socket = sock;
         this.connected = true;
-        this._rxBuf = Buffer.alloc(0);
+        this._resetRx();
+        // Push sequence generators are server-side per connection; do not let
+        // a previous connection's dedup history drop fresh pushes after
+        // reconnecting.
+        this._pushSeen.clear();
+        this._pushQueue.length = 0;
         this._attachSocket(sock);
         this.emit("connect");
         resolve();
@@ -93,7 +103,10 @@ class MsfTransport extends EventEmitter {
   }
 
   _attachSocket(sock) {
-    sock.on("data", (chunk) => this._onData(chunk));
+    sock.on("data", (chunk) => {
+      if (this.socket !== sock) return;
+      this._onData(chunk);
+    });
     sock.on("error", (err) => {
       if (this.socket !== sock) return;
       this._handleDisconnect(err);
@@ -104,20 +117,106 @@ class MsfTransport extends EventEmitter {
     });
   }
 
-  _onData(chunk) {
-    this._rxBuf = this._rxBuf.length === 0 ? Buffer.from(chunk) : Buffer.concat([this._rxBuf, chunk]);
+  _resetRx() {
+    this._rxChunks = [];
+    this._rxStart = 0;
+    this._rxHead = 0;
+    this._rxLength = 0;
+  }
 
-    while (this._rxBuf.length >= 4) {
-      const frameLen = this._rxBuf.readUInt32BE(0);
+  _compactRx() {
+    if (this._rxStart === this._rxChunks.length) {
+      this._rxChunks = [];
+      this._rxStart = 0;
+      this._rxHead = 0;
+    } else if (this._rxStart >= 64 && this._rxStart * 2 >= this._rxChunks.length) {
+      this._rxChunks = this._rxChunks.slice(this._rxStart);
+      this._rxStart = 0;
+    }
+  }
+
+  _advanceRx(bytes) {
+    let remaining = bytes;
+    while (remaining > 0) {
+      const chunk = this._rxChunks[this._rxStart];
+      const available = chunk.length - this._rxHead;
+      if (remaining < available) {
+        this._rxHead += remaining;
+        break;
+      }
+      remaining -= available;
+      this._rxChunks[this._rxStart] = null;
+      this._rxStart += 1;
+      this._rxHead = 0;
+    }
+    this._rxLength -= bytes;
+    this._compactRx();
+  }
+
+  _peekFrameLength() {
+    if (this._rxLength < 4) return null;
+    const first = this._rxChunks[this._rxStart];
+    if (first.length - this._rxHead >= 4) {
+      return first.readUInt32BE(this._rxHead);
+    }
+    let value = 0;
+    let needed = 4;
+    for (let index = this._rxStart; index < this._rxChunks.length && needed > 0; index++) {
+      const chunk = this._rxChunks[index];
+      const start = index === this._rxStart ? this._rxHead : 0;
+      const take = Math.min(needed, chunk.length - start);
+      for (let i = 0; i < take; i++) {
+        value = ((value << 8) | chunk[start + i]) >>> 0;
+      }
+      needed -= take;
+    }
+    return needed === 0 ? value : null;
+  }
+
+  _takeFrame(frameLen) {
+    const first = this._rxChunks[this._rxStart];
+    if (first.length - this._rxHead >= frameLen) {
+      const body = first.subarray(this._rxHead + 4, this._rxHead + frameLen);
+      this._advanceRx(frameLen);
+      return body;
+    }
+    const frame = Buffer.allocUnsafe(frameLen);
+    let written = 0;
+    let remaining = frameLen;
+    while (remaining > 0) {
+      const chunk = this._rxChunks[this._rxStart];
+      const start = this._rxHead;
+      const take = Math.min(remaining, chunk.length - start);
+      chunk.copy(frame, written, start, start + take);
+      written += take;
+      remaining -= take;
+      if (start + take === chunk.length) {
+        this._rxChunks[this._rxStart] = null;
+        this._rxStart += 1;
+        this._rxHead = 0;
+      } else {
+        this._rxHead = start + take;
+      }
+    }
+    this._rxLength -= frameLen;
+    this._compactRx();
+    return frame.subarray(4);
+  }
+
+  _onData(chunk) {
+    if (!chunk || chunk.length === 0) return;
+    this._rxChunks.push(chunk);
+    this._rxLength += chunk.length;
+
+    while (this._rxLength >= 4) {
+      const frameLen = this._peekFrameLength();
       if (frameLen < 4 || frameLen > MAX_FRAME_LEN) {
         this._handleDisconnect(new Error(`Invalid SSO frame length: ${frameLen}`));
         return;
       }
-      if (this._rxBuf.length < frameLen) return;
+      if (this._rxLength < frameLen) return;
 
-      const body = this._rxBuf.subarray(4, frameLen);
-      this._rxBuf = this._rxBuf.subarray(frameLen);
-
+      const body = this._takeFrame(frameLen);
       let sso;
       try {
         sso = decodeSsoPacket(body, this._getD2Key());
@@ -188,7 +287,7 @@ class MsfTransport extends EventEmitter {
     const wasConnected = this.connected;
     this.socket = null;
     this.connected = false;
-    this._rxBuf = Buffer.alloc(0);
+    this._resetRx();
 
     if (sock && !sock.destroyed) {
       sock.destroy();
