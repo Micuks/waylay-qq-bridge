@@ -17,10 +17,12 @@
 - 抽出 OneBot v11 / v12 适配器共用的反向 WS 连接管理与 `/file/` 媒体代理（`src/onebot-common/`）：重连、换账号、去重、停止等语义只保留一份实现，两个版本只保留各自的握手头、鉴权、消息格式与查询串处理，行为与日志保持不变。
 - CI 覆盖 Node 18 / 20 / 22 三个版本，安装依赖（`npm ci --omit=dev`）后再跑测试，并增加 `node --check` 语法检查、并发取消与超时限制；`release.yml` 同样补上依赖安装、超时与 release 并发保护。
 - CI 新增 Docker 构建校验任务：在 PR 上分别构建 `Dockerfile` 与 `Dockerfile.protocol`（amd64、不推送、复用 GHA 缓存），把镜像构建问题提前到合并前发现。
+- 优化纯协议层 TCP 接收热点路径：`MsfTransport` 使用带队首下标的接收分片队列按帧切片，避免每个 TCP chunk 反复拼接整个缓冲，也避免逐片 `shift()` 与延迟释放旧 chunk。
 
 ### 修复
 
 - 多适配器并存时的相互影响：媒体代理基址不再被后启动的适配器改写；同一条消息只触发一次媒体下载；同一 peer 的发送串行化，避免并发发送互相取走 `onAddSendMsg` 导致 msgId 错配。
+- 修复协议重连后沿用旧连接 push 去重状态、可能误丢新连接首个 push 的问题；SSO 压缩响应增加 32 MiB 解压上限，避免压缩炸弹或异常 payload 耗尽内存。
 - 群写操作（改群名、退群、禁言、踢人、名片、管理员）改为 `await` 内核调用：平台拒绝时返回失败而不是先回 `ok`，也不会留下未处理的 Promise rejection 把进程带崩。
 - v12 发送侧不再静默丢段：`node` / `mface` / `markdown` / `shake` 返回 `10005`；文件段优先回发可解析路径而不是 `fileUuid`；撤回不存在的消息返回 `35000`；`leave_group(is_dismiss=true)` 返回 `10004`（内核无解散群能力）。
 - 正向 WS 鉴权失败改为握手阶段返回 HTTP 401；反向 WS 补上 `Sec-WebSocket-Protocol: 12.waylay`；`--onebot12-token=` 不再截断 token 中的 `=`。

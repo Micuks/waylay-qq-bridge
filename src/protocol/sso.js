@@ -23,6 +23,7 @@ const SSO_FIXED_BYTES = Buffer.from([
   0x00, 0x00, 0x00, 0x00,
 ]);
 const EMPTY_KEY = Buffer.alloc(16, 0);
+const MAX_INFLATED_PAYLOAD = 32 * 1024 * 1024;
 
 function generateTrace() {
   const traceId = crypto.randomBytes(16).toString("hex");
@@ -160,7 +161,14 @@ function decodeSsoPacket(frameBuf, d2Key = EMPTY_KEY) {
   let payload = r.readPrefixedBytes(Prefix.UINT_32 | Prefix.INCLUDE_PREFIX);
 
   if (isCompressed && payload.length > 0) {
-    payload = zlib.inflateSync(payload);
+    try {
+      payload = zlib.inflateSync(payload, { maxOutputLength: MAX_INFLATED_PAYLOAD });
+    } catch (err) {
+      if (err && err.code === "ERR_BUFFER_TOO_LARGE") {
+        throw new Error(`SSO payload exceeds maximum inflated size of ${MAX_INFLATED_PAYLOAD} bytes`);
+      }
+      throw err;
+    }
   }
 
   return {
@@ -178,6 +186,7 @@ module.exports = {
   RequestType,
   EncryptType,
   EMPTY_KEY,
+  MAX_INFLATED_PAYLOAD,
   generateTrace,
   encodeSsoReserved,
   encodeSsoPacket,
