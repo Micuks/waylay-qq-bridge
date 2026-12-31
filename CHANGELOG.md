@@ -18,6 +18,7 @@
 - CI 覆盖 Node 18 / 20 / 22 三个版本，安装依赖（`npm ci --omit=dev`）后再跑测试，并增加 `node --check` 语法检查、并发取消与超时限制；`release.yml` 同样补上依赖安装、超时与 release 并发保护。
 - CI 新增 Docker 构建校验任务：在 PR 上分别构建 `Dockerfile` 与 `Dockerfile.protocol`（amd64、不推送、复用 GHA 缓存），把镜像构建问题提前到合并前发现。
 - 优化纯协议层 TCP 接收热点路径：`MsfTransport` 使用带队首下标的接收分片队列按帧切片，避免每个 TCP chunk 反复拼接整个缓冲，也避免逐片 `shift()` 与延迟释放旧 chunk。
+- 优化纯协议层 protobuf 编解码：`PbWriter` 使用小型 scratch 缓冲聚合标量写入，大块 payload 直接保留引用，减少小消息分配的同时避免大文件二次复制，并保留嵌套写入快照语义；`encodeVarint` 与 `PbWriter` 统一 uint64 越界校验并保留负数补码行为。
 
 ### 修复
 

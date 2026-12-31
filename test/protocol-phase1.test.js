@@ -24,7 +24,7 @@ const { parseConfig } = require("../src/index");
 const { BridgeServer } = require("../src/server");
 const { BinaryWriter, BinaryReader, TlvPackBuilder, Prefix, parseTlvMap } = require("../src/protocol/binary");
 const { teaEncrypt, teaDecrypt, aesGcmEncrypt, aesGcmDecrypt, createEcdhSession, md5 } = require("../src/protocol/crypto");
-const { encodePb, decodePb } = require("../src/protocol/pb");
+const { encodePb, decodePb, encodeVarint, PbWriter } = require("../src/protocol/pb");
 const { DEFAULT_LINUX_APP_INFO, normalizeAppInfo, buildQua, getNtLoginPlatform } = require("../src/protocol/app-info");
 const { SessionStore } = require("../src/protocol/session-store");
 const { SignClient, LINUX_SIGN_COMMANDS } = require("../src/protocol/sign");
@@ -123,6 +123,52 @@ describe("Protocol Phase 1 primitives", () => {
     assert.deepEqual(map.get(0x33), Buffer.from([0xde, 0xad, 0xbe, 0xef]));
     assert.equal(r.remaining, 0);
     assert.equal(parseTlvMap(tlv.toBuffer()).size, 2);
+  });
+
+  test("PbWriter preserves ordering and nested snapshot semantics", () => {
+    const large = Buffer.alloc(1024 * 1024, 0x5a);
+    const encoded = encodePb((w) => {
+      w.varint(1, 7);
+      w.bytes(2, large);
+      w.string(3, "after");
+      w.message(4, (m) => {
+        m.bytes(1, large);
+        m.varint(2, 9);
+      });
+    });
+    const decoded = decodePb(encoded);
+    assert.equal(decoded.varint(1), 7n);
+    assert.deepEqual(decoded.bytes(2), large);
+    assert.equal(decoded.string(3), "after");
+    assert.deepEqual(decoded.message(4).bytes(1), large);
+    assert.equal(decoded.message(4).varint(2), 9n);
+
+    const input = Buffer.alloc(4096, 0x41);
+    const writer = new PbWriter();
+    writer.message(1, (sub) => sub.bytes(1, input));
+    input.fill(0x42);
+    const snapshot = decodePb(writer.toBuffer()).message(1).bytes(1);
+    assert.equal(snapshot[0], 0x41);
+    assert.equal(snapshot[snapshot.length - 1], 0x41);
+
+    const self = new PbWriter();
+    self.varint(1, 1);
+    self.message(2, self);
+    assert.deepEqual(self.toBuffer(), Buffer.from("080112020801", "hex"));
+  });
+
+  test("varint entry points share uint64 bounds and signed-complement behavior", () => {
+    const max = 0xffffffffffffffffn;
+    assert.equal(encodeVarint(max).length, 10);
+    assert.equal(decodePb(encodePb((w) => w.varint(1, max))).varint(1), max);
+    assert.equal(decodePb(encodePb((w) => w.varint(1, -1))).varint(1), max);
+    assert.throws(() => encodeVarint(1n << 70n), /uint64 range/);
+    assert.throws(() => encodePb((w) => w.varint(1, 1n << 70n)), /uint64 range/);
+    const writer = new PbWriter();
+    writer.varint(1, 1);
+    assert.throws(() => writer.sint(2, 1n << 63n), /uint64 range/);
+    writer.varint(3, 7);
+    assert.deepEqual(writer.toBuffer(), Buffer.from("08011807", "hex"));
   });
 
   test("QQ TEA encrypt/decrypt round-trip across sizes 0..64 and 4096 + wrong key rejection", () => {
