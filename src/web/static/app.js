@@ -24,7 +24,7 @@
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem(STORAGE, theme); } catch (_) {}
     document.querySelectorAll("[data-theme-icon]").forEach(function (el) {
-      el.hidden = el.dataset.themeIcon !== (theme === "dark" ? "sun" : "moon");
+      el.toggleAttribute("hidden", el.dataset.themeIcon !== (theme === "dark" ? "sun" : "moon"));
     });
   }
 
@@ -134,6 +134,7 @@
     if (kind === "onebot") {
       const parts = [];
       if (adapter.ws_port) parts.push("ws :" + adapter.ws_port);
+      if (adapter.http_port && adapter.http_port !== adapter.ws_port) parts.push("http :" + adapter.http_port);
       if (adapter.reverse_urls > 0) {
         const label = isZh() ? "反向" : "reverse";
         parts.push(label + " " + (adapter.reverse_clients ?? 0) + "/" + adapter.reverse_urls);
@@ -169,10 +170,12 @@
     setRow("last_error", live.last_error || "—");
     setRow("ws_clients", String(s.bridge_ws_clients ?? 0));
     setRow("bridge_port", String(s.bridge_port ?? "—"));
-    const onebot = s.onebot || {};
     const milky = s.milky || {};
-    setRow("onebot", adapterText(onebot, "onebot"), onebot.enabled ? "ok" : undefined);
-    setRow("onebot_clients", String(onebot.clients ?? 0));
+    for (const key of ["onebot", "onebot12"]) {
+      const adapter = s[key] || {};
+      setRow(key, adapterText(adapter, "onebot"), adapter.enabled ? "ok" : undefined);
+      setRow(key + "_clients", String(adapter.clients ?? 0));
+    }
     setRow("milky", adapterText(milky, "milky"), milky.enabled ? "ok" : undefined);
     setRow("milky_clients", String((milky.ws_clients ?? 0) + (milky.sse_clients ?? 0)));
   }
@@ -215,15 +218,20 @@
     reason.hidden = !s?.offline_reason;
     reason.textContent = reason.hidden ? "" : translatedCode("reason", s.offline_reason);
     placeholder.hidden = imageVisible;
-    placeholder.classList.toggle("wl-qr-frame__overlay--ok", Boolean(ready));
+    document.querySelector("[data-qr-success]").toggleAttribute("hidden", !ready);
+    document.querySelector("[data-qr-account]").hidden = !s?.logged_in;
+    document.querySelector("[data-qr-nickname]").textContent = s?.nickname || "—";
+    document.querySelector("[data-qr-uin]").textContent = s?.uin || "—";
+    document.querySelector("[data-qr-dashboard]").hidden = !s?.logged_in;
+    refresh.hidden = Boolean(s?.logged_in);
     pill.className = "wl-badge wl-badge--" + (ready ? "ok" : "warn");
     if (!s) {
       pill.textContent = placeholder.textContent = tr("status.unknown");
       hint.textContent = tr("status.unavailable");
     } else if (s.logged_in) {
-      pill.textContent = loginText(s);
+      pill.textContent = tr("qr.loggedin");
       placeholder.textContent = sessionText(s);
-      hint.textContent = "";
+      hint.textContent = ready ? tr("qr.done") : "";
     } else {
       pill.textContent = imageVisible ? tr("qr.pill.waiting") : tr("status.signedOut");
       placeholder.textContent = tr(requesting ? "qr.requesting" : "qr.empty");

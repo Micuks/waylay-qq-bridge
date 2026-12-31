@@ -62,10 +62,12 @@
     <pre class="wl-ornament" aria-hidden="true">Bot Framework ←→ Waylay ←→ wrapper.node ←→ QQ Server
 BRIDGE_PORT=13000
 ONEBOT_WS_PORT=3001
+ONEBOT12_WS_PORT=3002
 MILKY_HTTP_PORT=8082
 AUTO_LOGIN_QQ=…
 [server] Listening on 0.0.0.0:13000
 [bridge] OneBot v11 WS ready
+[bridge] OneBot v12 WS ready
 [milky]  HTTP/WS/SSE ready · :8082
 get_login_info            0.7ms
 get_friend_list           1.0ms
@@ -75,7 +77,7 @@ send_group_msg          403.0ms</pre>
     <div class="wl-hero-section__inner">
       <span class="wl-badge wl-badge--accent" data-i18n="hero.live">实时 · 当前实例</span>
       <h1 class="wl-hero wl-hero-section__title">waylay<span class="accent">»</span> bridge</h1>
-      <p class="wl-hero-section__lede" data-i18n="hero.lede">轻量、高速、纯 JS 的 NTQQ 无头桥接，内置 OneBot v11 + Milky 协议支持。本控制台由 Bridge 进程直接提供。</p>
+      <p class="wl-hero-section__lede" data-i18n="hero.lede">轻量、高速、纯 JS 的 NTQQ 无头桥接，支持 OneBot v11、OneBot v12 和 Milky。本控制台由 Bridge 进程直接提供。</p>
       <div class="wl-hero-section__cta">
         <a class="wl-btn wl-btn--primary" href="/qrcode">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 4 L19 12 L5 20 Z"/></svg>
@@ -88,6 +90,7 @@ send_group_msg          403.0ms</pre>
         <span class="wl-badge" data-i18n="hero.badges.node">Node ≥18</span>
         <span class="wl-badge" data-status="qq_version">QQ</span>
         <span class="wl-badge wl-badge--accent">OneBot v11</span>
+        <span class="wl-badge wl-badge--accent">OneBot v12</span>
         <span class="wl-badge wl-badge--accent">Milky v1</span>
         <span class="wl-badge wl-badge--ok" data-i18n="hero.badges.deps">依赖 · 1 (ws)</span>
       </div>
@@ -134,7 +137,9 @@ send_group_msg          403.0ms</pre>
         </div>
         <div style="padding: 4px 16px 12px">
           <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.onebot">OneBot v11</span><span class="wl-status-row__value" data-status="onebot">—</span></div>
-          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.onebotc">OneBot 客户端</span><span class="wl-status-row__value" data-status="onebot_clients">—</span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.onebotc">v11 客户端</span><span class="wl-status-row__value" data-status="onebot_clients">—</span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.onebot12">OneBot v12</span><span class="wl-status-row__value" data-status="onebot12">—</span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.onebot12c">v12 客户端</span><span class="wl-status-row__value" data-status="onebot12_clients">—</span></div>
           <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.milky">Milky</span><span class="wl-status-row__value" data-status="milky">—</span></div>
           <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="status.row.milkyc">Milky 客户端</span><span class="wl-status-row__value" data-status="milky_clients">—</span></div>
         </div>
@@ -177,7 +182,7 @@ wrapper.node (NTQQ native module)
 QQ Server</pre>
     </div>
     <p data-i18n="arch.body">
-      Waylay 在 QQ 的 Electron 进程中提供 OneBot v11 和 Milky 接口。独立模式由 Waylay 初始化内核，桌面模式由 QQ 客户端管理登录和会话。
+      Waylay 在 QQ 的 Electron 进程中提供 OneBot v11、OneBot v12 和 Milky 接口。独立模式由 Waylay 初始化内核，桌面模式由 QQ 客户端管理登录和会话。
     </p>
   </section>
 
