@@ -150,6 +150,7 @@ function browser(page) {
     return Object.assign(new EventTarget(), {
       dataset: {}, classList: { toggle() {} }, textContent: "",
       getAttribute() { return null; }, setAttribute() {},
+      toggleAttribute(name, force) { this[name] = force; },
       removeAttribute(name) { delete this[name]; },
       appendChild(child) { this.textContent = child.textContent; },
     });
@@ -204,6 +205,8 @@ test("dashboard localizes current status on language switch and clears stale val
   const row = (name) => ui.nodes.get(`[data-status='${name}']`).textContent;
   await ui.reply("/api/status", {
     mode: "desktop", logged_in: true, session_ready: false, uin: "123",
+    onebot: { enabled: true, ws_port: 3001, clients: 1 },
+    onebot12: { enabled: true, http_port: 3002, reverse_urls: 2, reverse_clients: 2, clients: 2 },
     liveness: { enabled: false, msf_status: null, last_ok_at: 0, consecutive_failures: 0 },
   });
   assert.equal(row("mode"), "Desktop");
@@ -211,11 +214,15 @@ test("dashboard localizes current status on language switch and clears stale val
   assert.equal(row("session_ready"), "Preparing session");
   assert.equal(row("last_ok_at"), "—");
   assert.equal(row("probe"), "Disabled");
+  assert.equal(row("onebot"), "ws :3001");
+  assert.equal(row("onebot12"), "http :3002 · reverse 2/2");
+  assert.equal(row("onebot12_clients"), "2");
   ui.lang("zh");
   assert.equal(row("session_ready"), "正在准备会话");
   assert.equal(ui.calls.length, 0);
   ui.poll(4000);
   await ui.reply("/api/status", { logged_in: false, session_ready: false, offline_reason: "msf_auth_invalid" });
+  assert.equal(row("onebot12"), "未启用");
   assert.equal(row("offline_reason"), "MSF 鉴权失效");
   ui.poll(4000);
   await ui.reply("/api/status", null, false);
@@ -250,12 +257,17 @@ test("manual refresh retires the old image, ignores a superseded poll, and disab
   ui.poll(3000);
   await ui.reply("/api/status", { ...waiting, logged_in: true, uin: "123", offline_reason: "" });
   assert.equal(get("placeholder").textContent, "Preparing session");
+  assert.equal(get("success").hidden, true);
   assert.equal(button.disabled, true);
   assert.equal(ui.calls.length, 0);
   ui.lang("zh");
   ui.poll(3000);
   await ui.reply("/api/status", { logged_in: true, session_ready: true, uin: "123" });
   assert.equal(get("placeholder").textContent, "会话已就绪");
+  assert.equal(get("success").hidden, false);
+  assert.equal(get("uin").textContent, "123");
+  assert.equal(get("dashboard").hidden, false);
+  assert.equal(button.hidden, true);
   assert.equal(get("img").hidden, true);
 });
 

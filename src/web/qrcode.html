@@ -51,16 +51,23 @@
         <span class="wl-badge" data-qr-pill aria-live="polite" data-i18n="qr.status.checking">检查中…</span>
       </div>
       <div class="wl-qr-card__body">
-        <div class="wl-qr-frame">
-          <img alt="QQ 登录二维码" data-i18n-attr-alt="qr.imageAlt" data-qr-img width="220" height="220" hidden>
-          <div class="wl-qr-frame__overlay" data-qr-placeholder>—</div>
-        </div>
+        <img class="wl-qr-frame" alt="QQ 登录二维码" data-i18n-attr-alt="qr.imageAlt" data-qr-img width="220" height="220" hidden>
+        <svg class="wl-qr-success" data-qr-success hidden aria-hidden="true" viewBox="0 0 64 64" width="72" height="72">
+          <circle cx="32" cy="32" r="31" fill="var(--wl-ok-bg)"/>
+          <path d="M17 32l10 10 20-21" fill="none" stroke="var(--wl-ok)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
         <div class="wl-qr-meta">
+          <div class="wl-qr-title" data-qr-placeholder role="status"></div>
           <div class="wl-qr-meta__primary" data-qr-reason hidden></div>
           <div class="wl-small wl-qr-meta__hint" data-qr-hint role="status"></div>
         </div>
+        <div class="wl-qr-account" data-qr-account hidden>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="qr.nickname">昵称</span><span class="wl-status-row__value" data-qr-nickname></span></div>
+          <div class="wl-status-row"><span class="wl-status-row__label" data-i18n="qr.uin">QQ 号</span><span class="wl-status-row__value" data-qr-uin></span></div>
+        </div>
         <div class="wl-qr-foot">
           <span class="wl-micro" data-qr-mode>—</span>
+          <a href="/" class="wl-btn wl-btn--primary" data-qr-dashboard hidden><span data-i18n="qr.dashboard">查看控制台</span> →</a>
           <button class="wl-qr-foot__refresh" data-action="refresh-qr" data-i18n="qr.refresh" disabled>刷新二维码</button>
         </div>
       </div>

@@ -4,13 +4,14 @@
 
 # Waylay
 
-**Lightweight, fast, pure-JS headless NTQQ bridge with built-in OneBot v11 + Milky support**
+**Lightweight, fast, pure-JS headless NTQQ bridge with OneBot v11, OneBot v12, and Milky support**
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-≥18-green.svg)](https://nodejs.org/)
 [![CI](https://github.com/Micuks/waylay-qq-bridge/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Micuks/waylay-qq-bridge/actions/workflows/ci.yml)
 [![QQ Version](https://img.shields.io/badge/QQ-3.2.36-blue.svg)](https://im.qq.com/linuxqq/index.shtml)
 [![OneBot v11](https://img.shields.io/badge/OneBot-v11-black.svg)](https://github.com/botuniverse/onebot-11)
+[![OneBot v12](https://img.shields.io/badge/OneBot-v12-black.svg)](#onebot-v12-support)
 [![Milky](https://img.shields.io/badge/Milky-v1-purple.svg)](#milky-protocol)
 [![Dependencies](https://img.shields.io/badge/deps-1_(ws)-brightgreen.svg)](#highlights)
 
@@ -22,7 +23,7 @@
 
 ## About
 
-Waylay is a lightweight, pure-JavaScript headless NTQQ bridge providing OneBot v11 and Milky interfaces for bot frameworks. It supports three runtime modes sharing the same protocol adapters and Web console:
+Waylay is a lightweight, pure-JavaScript headless NTQQ bridge providing OneBot v11, OneBot v12, and Milky interfaces for bot frameworks. It supports three runtime modes sharing the same protocol adapters and Web console:
 
 - **`protocol` (recommended)**: Pure-Node.js NTQQ wire protocol stack with no Electron, Xvfb, or local Linux QQ installation. Pairs with an external signing server (such as [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server)), runs in a single Node.js process (~100–150 MiB RAM), ships with a slim `micuks/waylay:protocol` image, and is **noticeably more stable against risk-control kicks** than `standalone` / `desktop` in long-running deployments.
 - **`desktop` / `standalone`**: Connects through Linux QQ's `wrapper.node` kernel module (requires the full Docker image or a local Linux QQ installation).
@@ -33,7 +34,7 @@ Waylay is a lightweight, pure-JavaScript headless NTQQ bridge providing OneBot v
 - **Flexible runtime modes** — Switch between `protocol` (pure protocol), `desktop` (managed desktop QQ), and `standalone` (direct `wrapper.node`) in one codebase
 - **Fast queries** — Event-driven in-memory cache for sub-millisecond reads, plus lightweight `msg-store.json` persistence in `protocol` mode so `msgId ↔ seq` mappings survive restarts for recalls, essence messages, and reactions
 - **Non-blocking I/O** — Async NTV2 Highway media upload/download, local media cache, and audio/video probing
-- **Multi-protocol** — Built-in OneBot v11 and Milky support, connecting directly to Yunzai / Koishi and other frameworks
+- **Multi-protocol** — Run OneBot v11, [OneBot v12](#onebot-v12-support), and Milky together on one QQ session
 - **Fast relogin** — `protocol` mode persists `session-store.json` (`0600`) for automatic ticket relogin in seconds without rescanning; `desktop`/`standalone` reuse QQ's saved credentials
 - **LLOneBot compatible** — Also provides the LLOneBot-compatible WebSocket protocol (port 13000)
 - **Web console** — Built-in browser dashboard using the Waylay design system (landing + docs + login QR + `/api/status`), no extra service required
@@ -47,7 +48,7 @@ Bot Framework (Yunzai / Koishi) ←→ Waylay (Pure-JS Protocol) ←→ QQ MSF S
                                  Sign Server (SIGN_API_URL)
 
 # Kernel modes (WAYLAY_MODE=standalone / desktop)
-Bot Framework (Yunzai / Koishi) ←→ Waylay (OneBot v11 / Milky) ←→ wrapper.node ←→ QQ Server
+Bot Framework (Yunzai / Koishi) ←→ Waylay (OneBot v11 / v12 / Milky) ←→ wrapper.node ←→ QQ Server
 ```
 
 | `WAYLAY_MODE` | Login and session ownership |
@@ -56,7 +57,7 @@ Bot Framework (Yunzai / Koishi) ←→ Waylay (OneBot v11 / Milky) ←→ wrappe
 | `desktop` | The full Linux QQ desktop app runs under Xvfb. QQ manages its engine, session, and ticket refresh. Waylay attaches listeners after it can identify the current account and the message, buddy, group, and profile services are ready. If the account cannot be identified, the console offers a QR login for confirmation. |
 | `standalone` (legacy default) | Waylay loads local `wrapper.node`, initializes the engine and session, and manages the connection and its cleanup. |
 
-All three modes support QR login, the Web console, OneBot v11, and Milky. Switch modes via `WAYLAY_MODE` or `--mode=protocol` on the CLI. The dashboard and `GET /api/status` show the active mode.
+All three modes support QR login, the Web console, OneBot v11, OneBot v12, and Milky. Switch modes via `WAYLAY_MODE` or `--mode=protocol` on the CLI. The dashboard and `GET /api/status` show the active mode.
 
 After a routine disconnect, desktop mode can observe QQ's own login and reattach even with `AUTO_RELOGIN=false`. A security kick pauses recovery until the user requests a fresh QR code and completes login.
 
@@ -89,22 +90,23 @@ The console uses the browser's Chinese or English preference and falls back to C
 
 ### Preview
 
-| | |
-|---|---|
-| ![Landing — Parchment, zh](docs/screenshots/landing-light.png) | ![Landing — Obsidian, zh](docs/screenshots/landing-dark.png) |
-| _Landing · Parchment · zh_ | _Landing · Obsidian · zh_ |
-| ![Landing — Parchment, en](docs/screenshots/landing-light-en.png) | ![QR — waiting](docs/screenshots/qrcode-waiting.png) |
-| _Landing · English (click EN to toggle)_ | _Login · waiting_ |
-| ![QR — logged in](docs/screenshots/qrcode-loggedin.png) |  |
-| _Login · logged in_ |  |
+![Dashboard showing session health and OneBot v11, v12 and Milky connections](docs/screenshots/landing-light-en.png)
 
-The full visual system (palette, typography, components) is documented in [docs/screenshots/README.md](docs/screenshots/README.md) and `src/web/static/design.css`.
+| Waiting for scan | Session ready |
+|:---:|:---:|
+| ![Scan with QQ Mobile](docs/screenshots/qrcode-waiting-en.png) | ![Account and session after login](docs/screenshots/qrcode-loggedin-en.png) |
+
+These screenshots use a demo account. The sample QR code links to this repository. To sign in, scan the code on your own instance’s `/qrcode` page.
+
+[More screenshots and theme details](docs/screenshots/README.md)
 
 ## Installation
 
 ### Option 1: Pure-Protocol Mode (Recommended — no Electron or Linux QQ)
 
 Pure-protocol mode requires an external signing endpoint (`SIGN_API_URL`, such as [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server) or any Lagrange V2-compatible `/api/sign/sec-sign` & `/api/sign/appinfo` server).
+
+The examples below use OneBot v11. See [OneBot v12 setup](#onebot-v12-support) to enable v12.
 
 #### 1. Slim Docker Image (`:protocol`)
 
@@ -240,6 +242,7 @@ environment:
 | `ONEBOT12_WS_REVERSE_URLS` | `[]` | OneBot v12 reverse WS URL list (JSON array) |
 | `ONEBOT12_TOKEN` | — | Access token for OneBot v12 auth |
 | `ONEBOT12_HTTP_PORT` | `0` | Dedicated OneBot v12 HTTP API port (0 = disabled) |
+| `ONEBOT12_HTTP_HOST` | `ONEBOT12_WS_HOST` | Bind address for the dedicated OneBot v12 HTTP API |
 | `ONEBOT12_HEARTBEAT_INTERVAL_MS` | `30000` | OneBot v12 heartbeat interval (ms) |
 | `ONEBOT12_EVENT_BUFFER_SIZE` | `1000` | `get_latest_events` buffer size (0 = unlimited) |
 | `MUSIC_SIGN_URL` | — | Music card signing server URL (required for OneBot `music` segments; QQ rejects unsigned music Ark cards) |
@@ -432,17 +435,19 @@ Waylay:
 
 ## OneBot v12 Support
 
-An additional OneBot v12 adapter runs alongside v11 / Milky on the same NTQQ kernel:
+OneBot v12 is off by default. Keep your existing v11 or Milky settings and set `ONEBOT12_WS_PORT` to enable forward WebSocket and HTTP on the same instance. This example runs protocol mode with a local signing service.
 
 ```bash
+SIGN_API_URL=http://127.0.0.1:8089 \
+ONEBOT12_WS_HOST=127.0.0.1 \
 ONEBOT12_WS_PORT=3002 \
-ONEBOT12_WS_REVERSE_URLS='["ws://127.0.0.1:2537/OneBotv12"]' \
 ONEBOT12_TOKEN=your_token \
 node src/index.js --mode=protocol
 ```
 
-- Forward WS: `ws://host:3002/`, with the `/file/` media proxy and the HTTP action endpoint (`POST /`) on the same port
-- Reverse WS: sends `X-Self-ID`, `X-Client-Role: Universal`, `Authorization: Bearer <token>`
+- **Forward WS and HTTP** — Connect to `ws://127.0.0.1:3002/` or send a `POST` request to `http://127.0.0.1:3002/` with `Authorization: Bearer your_token`. Replace `your_token` with your own secret. The same port serves the `/file/` media proxy.
+- **Reverse WS** — Set `ONEBOT12_WS_REVERSE_URLS='["ws://127.0.0.1:2537/OneBotv12"]'` to connect to your framework. Reverse-only connections need no listening port. See [handshake headers and authentication](docs/onebot12.md#快速开始).
+- **Docker Compose** — Port 3002 is unpublished by default. For host access, add `"127.0.0.1:3002:3002"` under `ports` and keep the default bind address of `0.0.0.0` inside the container.
 
 Supports `send_message`, `delete_message`, `get_self_info`, `get_user_info`, `get_friend_list`, `get_group_*`, `set_group_name`, `leave_group`, plus message / notice / request events and `meta.connect` / `meta.heartbeat` / `meta.status_update`. Also supports HTTP polling and `qq.`-prefixed extension actions (member card, admin, mute, kick, nudge, like). Guild and channel support includes messages, recalls, and queries. Protocol mode returns `34001` for channel operations. See [docs/onebot12.md](docs/onebot12.md) for the full mapping.
 
@@ -465,6 +470,7 @@ Waylay is inspired by and grateful to the following projects:
 - [LLOneBot](https://github.com/LLOneBot/LLOneBot) — Multi-protocol QQ Bot solution
 - [Lagrange.Core](https://github.com/LagrangeDev/Lagrange.Core) — Elegant C# protocol implementation
 - [OneBot v11](https://github.com/botuniverse/onebot-11) — Unified Bot protocol standard
+- [OneBot v12](docs/onebot12.md) — Supported actions, events and message segments (Chinese)
 
 ## License
 

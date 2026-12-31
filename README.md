@@ -4,13 +4,14 @@
 
 # Waylay
 
-**轻量、高速、纯 JS 的 NTQQ 无头桥接，内置 OneBot v11 + Milky 协议支持**
+**轻量、高速、纯 JS 的 NTQQ 无头桥接，支持 OneBot v11、OneBot v12 和 Milky**
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-≥18-green.svg)](https://nodejs.org/)
 [![CI](https://github.com/Micuks/waylay-qq-bridge/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Micuks/waylay-qq-bridge/actions/workflows/ci.yml)
 [![QQ Version](https://img.shields.io/badge/QQ-3.2.36-blue.svg)](https://im.qq.com/linuxqq/index.shtml)
 [![OneBot v11](https://img.shields.io/badge/OneBot-v11-black.svg)](https://github.com/botuniverse/onebot-11)
+[![OneBot v12](https://img.shields.io/badge/OneBot-v12-black.svg)](#onebot-v12-支持)
 [![Milky](https://img.shields.io/badge/Milky-v1-purple.svg)](#milky-协议支持)
 [![Dependencies](https://img.shields.io/badge/依赖-1_(ws)-brightgreen.svg)](#项目特点)
 
@@ -22,7 +23,7 @@
 
 ## 简介
 
-Waylay 是纯 JavaScript 实现的轻量 NTQQ 无头桥接，为机器人框架提供 OneBot v11 和 Milky 接口。支持三种运行模式，共用同一套协议适配器和 Web 控制台：
+Waylay 是纯 JavaScript 实现的轻量 NTQQ 无头桥接，为机器人框架提供 OneBot v11、OneBot v12 和 Milky 接口。支持三种运行模式，共用同一套协议适配器和 Web 控制台：
 
 - **`protocol`（推荐）**：纯 Node.js NTQQ 协议栈，无需 Electron、Xvfb 或本地 Linux QQ，仅需配合外部签名服务（如 [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server)），单进程内存约 100–150 MiB，可用轻量 `micuks/waylay:protocol` 镜像或直接 `node` 运行；**相比 `standalone` / `desktop` 内核模式，实测对风控掉线更稳定**，适合长期挂机。
 - **`desktop` / `standalone`**：基于 Linux QQ 的 `wrapper.node` 接入本地内核（需要完整镜像或宿主机安装 Linux QQ）。
@@ -33,7 +34,7 @@ Waylay 是纯 JavaScript 实现的轻量 NTQQ 无头桥接，为机器人框架�
 - **多模式兼容** — 同一代码库支持 `protocol`（纯协议）、`desktop`（桌面托管）与 `standalone`（独立内核），按需切换
 - **快速查询** — 基于事件驱动的内存缓存，读操作亚毫秒级响应；`protocol` 模式支持 `msg-store.json` 轻量持久化，重启后仍可关联 `msgId ↔ seq` 完成撤回/精华/表态
 - **非阻塞 I/O** — NTV2 富媒体 Highway 上传下载、媒体缓存与音视频探测全部异步，不阻塞消息收发
-- **多协议** — 同时支持 OneBot v11 和 Milky 协议，直连 Yunzai / Koishi 等主流框架
+- **多协议** — OneBot v11、[OneBot v12](#onebot-v12-支持) 和 Milky 可同时启用，共用同一个 QQ 会话
 - **重启免扫码** — `protocol` 模式持久化 `session-store.json`（`0600` 权限），重启数秒自动快登；`desktop`/`standalone` 模式复用 QQ 凭据
 - **LLOneBot 兼容** — 同时提供 LLOneBot 兼容的 WebSocket 协议（端口 13000）
 - **Web 控制台** — 内置 Waylay 设计系统的浏览器面板（落地页 + 文档 + 登录二维码 + `/api/status` 实时状态），无需额外服务
@@ -47,7 +48,7 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (纯 JS 协议栈) ←→ QQ MSF 服�
                             签名服务 (SIGN_API_URL)
 
 # 内核模式（WAYLAY_MODE=standalone / desktop）
-Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11 / Milky) ←→ wrapper.node ←→ QQ 服务器
+Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11 / v12 / Milky) ←→ wrapper.node ←→ QQ 服务器
 ```
 
 | `WAYLAY_MODE` | 登录与会话 |
@@ -56,7 +57,7 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11 / Milky) ←→ wrapper.n
 | `desktop` | 在 Xvfb 中启动完整 Linux QQ 桌面客户端。QQ 管理引擎、会话和票据刷新。Waylay 在确认当前账号且消息、好友、群和资料服务就绪后注册监听。无法确认当前账号时，控制台提供二维码供用户确认。 |
 | `standalone`（兼容默认） | Waylay 加载本地 `wrapper.node` 内核，初始化引擎和会话，并管理连接及断线清理。 |
 
-三种模式均支持扫码登录、Web 控制台、OneBot v11 与 Milky。环境变量 `WAYLAY_MODE` 或命令行 `--mode=protocol` 可直接切换运行模式；首页和 `GET /api/status` 均显示实际运行模式。
+三种模式均支持扫码登录、Web 控制台、OneBot v11、OneBot v12 和 Milky。环境变量 `WAYLAY_MODE` 或命令行 `--mode=protocol` 可直接切换运行模式；首页和 `GET /api/status` 均显示实际运行模式。
 
 普通踢线或鉴权失效后，即使设置了 `AUTO_RELOGIN=false`，桌面模式仍可在 QQ 自行登录后重新接入。安全踢线会暂停恢复，直到用户手动请求新二维码并完成登录。
 
@@ -89,22 +90,23 @@ Bot 框架 (Yunzai / Koishi) ←→ Waylay (OneBot v11 / Milky) ←→ wrapper.n
 
 ### 界面预览
 
-| | |
-|---|---|
-| ![首页 — Parchment 中文](docs/screenshots/landing-light.png) | ![首页 — Obsidian 中文](docs/screenshots/landing-dark.png) |
-| _首页 · Parchment · 中文_ | _首页 · Obsidian · 中文_ |
-| ![首页 — Parchment English](docs/screenshots/landing-light-en.png) | ![登录页 — 等待扫码](docs/screenshots/qrcode-waiting.png) |
-| _首页 · English（点击 EN 切换）_ | _登录页 · 等待扫码_ |
-| ![登录页 — 已登录](docs/screenshots/qrcode-loggedin.png) |  |
-| _登录页 · 已登录_ |  |
+![控制台首页，展示会话状态和 OneBot v11、v12、Milky 连接情况](docs/screenshots/landing-light.png)
 
-更多视觉规范、调色板与组件示例参见 [docs/screenshots/README.md](docs/screenshots/README.md) 与 `src/web/static/design.css`。
+| 等待扫码 | 会话已就绪 |
+|:---:|:---:|
+| ![用手机 QQ 扫码登录](docs/screenshots/qrcode-waiting.png) | ![登录成功后查看账号和会话状态](docs/screenshots/qrcode-loggedin.png) |
+
+截图使用演示账号，示例二维码指向本仓库。登录时请扫描自己实例的 `/qrcode` 页面上的二维码。
+
+[查看深色主题和英文界面](docs/screenshots/README.md)
 
 ## 安装与部署
 
 ### 方式一：纯协议模式（推荐，轻量免 Electron / Linux QQ）
 
 纯协议模式需要一个外部签名服务地址（`SIGN_API_URL`，例如 [`ntqq-sign-server`](https://github.com/Micuks/ntqq-sign-server) 或任意兼容 Lagrange V2 `/api/sign/sec-sign` 与 `/api/sign/appinfo` 的服务）。
+
+以下示例使用 OneBot v11。要启用 v12，请参见 [OneBot v12 配置](#onebot-v12-支持)。
 
 #### 1. Docker 轻量镜像（`:protocol`）
 
@@ -240,6 +242,7 @@ environment:
 | `ONEBOT12_WS_REVERSE_URLS` | `[]` | OneBot v12 反向 WS URL 列表（JSON 数组） |
 | `ONEBOT12_TOKEN` | — | OneBot v12 鉴权 Token |
 | `ONEBOT12_HTTP_PORT` | `0` | OneBot v12 独立 HTTP API 端口（0 = 不单独监听） |
+| `ONEBOT12_HTTP_HOST` | `ONEBOT12_WS_HOST` | OneBot v12 独立 HTTP API 监听地址 |
 | `ONEBOT12_HEARTBEAT_INTERVAL_MS` | `30000` | OneBot v12 心跳间隔（毫秒） |
 | `ONEBOT12_EVENT_BUFFER_SIZE` | `1000` | `get_latest_events` 事件缓冲区条数（0 = 不限） |
 | `MUSIC_SIGN_URL` | — | 音乐卡片签名服务地址（OneBot `music` 消息段必需；QQ 会拒收未签名的音乐 Ark 卡片） |
@@ -432,17 +435,19 @@ Waylay:
 
 ## OneBot v12 支持
 
-在 v11 / Milky 之外额外提供一个 OneBot v12 适配器，与 v11 共用同一套 NTQQ 内核，可同时开启：
+v12 默认关闭。已有 v11 或 Milky 配置可以保留，设置 `ONEBOT12_WS_PORT` 即可在同一实例上开启 v12 正向 WebSocket 和 HTTP API。例如，使用本机签名服务启动纯协议模式：
 
 ```bash
+SIGN_API_URL=http://127.0.0.1:8089 \
+ONEBOT12_WS_HOST=127.0.0.1 \
 ONEBOT12_WS_PORT=3002 \
-ONEBOT12_WS_REVERSE_URLS='["ws://127.0.0.1:2537/OneBotv12"]' \
 ONEBOT12_TOKEN=your_token \
 node src/index.js --mode=protocol
 ```
 
-- 正向 WS：`ws://host:3002/`，同端口提供 `/file/` 媒体代理与 HTTP 动作接口（`POST /`）
-- 反向 WS：带 `X-Self-ID`、`X-Client-Role: Universal`、`Authorization: Bearer <token>`
+- **正向 WS 和 HTTP** — 连接 `ws://127.0.0.1:3002/` 或向 `http://127.0.0.1:3002/` 发送 `POST` 请求，携带 `Authorization: Bearer your_token`。请将 `your_token` 换成自己的密钥。同一端口还提供 `/file/` 媒体代理。
+- **反向 WS** — 设置 `ONEBOT12_WS_REVERSE_URLS='["ws://127.0.0.1:2537/OneBotv12"]'`，由 Waylay 主动连接框架。只用反向 WS 时无需设置监听端口。详见[握手头与鉴权](docs/onebot12.md#快速开始)。
+- **Docker Compose** — 默认不发布 3002 端口。如需从宿主机连接，在 `ports` 中加入 `"127.0.0.1:3002:3002"`，容器内保留默认监听地址 `0.0.0.0`。
 
 支持 `send_message` / `delete_message` / `get_self_info` / `get_user_info` / `get_friend_list` / `get_group_*` / `set_group_name` / `leave_group` 等标准动作，消息、通知、请求与 `meta.connect` / `meta.heartbeat` / `meta.status_update` 元事件。另支持 HTTP 轮询和 `qq.` 前缀扩展动作（群名片、管理员、禁言、踢人、戳一戳、点赞）。频道支持消息收发、撤回和群组及频道查询。纯协议模式不支持频道操作，返回 `34001`。完整映射见 [docs/onebot12.md](docs/onebot12.md)。
 
@@ -569,6 +574,7 @@ Waylay 的诞生离不开以下项目的启发和贡献：
 - [LLOneBot](https://github.com/LLOneBot/LLOneBot) — 多协议适配的 QQ Bot 方案
 - [Lagrange.Core](https://github.com/LagrangeDev/Lagrange.Core) — 优雅的 C# 协议实现
 - [OneBot v11](https://github.com/botuniverse/onebot-11) — 统一的 Bot 协议标准
+- [OneBot v12](docs/onebot12.md) — Waylay 支持的动作、事件和消息段
 
 ## 许可证
 

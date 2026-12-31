@@ -4,13 +4,15 @@ This folder is the visual reference for the bridge's built-in web console, serve
 
 The console runs on the Bridge port (default `13000`, host `0.0.0.0`); start the container and open `http://<host>:13000/`. Long-form documentation (guides, protocol reference, action list, framework integration) lives at [waylay-wiki.micuks.click](https://waylay-wiki.micuks.click/) — the console only renders status that is bound to the running instance.
 
-The UI is bilingual: default `zh`, toggle to `en` via the header `中`/`EN` button. Theme toggle (Parchment ⇄ Obsidian) sits next to it.
+The console follows your browser language, with Chinese as the fallback. Use the `中` or `EN` button to switch languages. Theme toggle (Parchment ⇄ Obsidian) sits next to it.
 
 ## Screens
 
+These previews use a fictional account. The QR code opens the [Waylay repository](https://github.com/Micuks/waylay-qq-bridge). To log in, open `/qrcode` on your own instance.
+
 ### Landing — Parchment (light, zh)
 
-`GET /` with `Accept: text/html` (any browser). The page mixes brand, live `/api/status` polling, an ASCII architecture diagram, and the latency comparison table — every visible string is localized.
+`GET /` with `Accept: text/html` (any browser). The dashboard polls `/api/status` every four seconds and lists OneBot v11, OneBot v12 and Milky connections separately.
 
 ![Landing · light · zh](landing-light.png)
 
@@ -34,7 +36,7 @@ Same page with `?theme=dark` (or after toggling the moon/sun icon). Both themes 
 
 ### Login — logged in
 
-After `/api/status` reports `logged_in: true`, the QR is replaced by a green confirmation overlay; the header pill and footer status both reflect the bound `uin`.
+After authentication, the account and a dashboard link replace the QR code and refresh button. The green check appears once `session_ready` is true and `offline_reason` is empty.
 
 ![QR · logged in](qrcode-loggedin.png)
 
@@ -67,16 +69,9 @@ Under `src/web/assets/` and served as `/assets/*`:
 
 ## Regenerating the screenshots
 
-The screenshots above are deterministic. To regenerate (Chrome required):
+Use a browser with request interception to serve `src/web/` locally. Map `/` to `index.html` and `/qrcode` to `qrcode.html`. Mock both `/api/status` and `/qrcode.png` so the screenshots never contain a live login code or account.
 
-```bash
-# 1. Run the bridge (or the /tmp/wl-serve.js stub harness used in dev)
-node src/index.js
-# 2. Snap the pages
-google-chrome --headless=new --no-sandbox --hide-scrollbars \
-  --virtual-time-budget=6000 --window-size=1280,1900 \
-  --screenshot=docs/screenshots/landing-light.png \
-  'http://localhost:13000/?theme=light'
-```
-
-Repeat with `?theme=dark`, `?lang=en`, `/qrcode?theme=light`. Window sizes used in this folder: `1280×1900` (landing), `1280×900` (QR).
+- Capture the dashboard at 1200 CSS pixels wide, ending just below the status cards. Use `?lang=zh&theme=light`, `?lang=zh&theme=dark` and `?lang=en&theme=light`.
+- Capture both login states at 496 × 552 CSS pixels in each language. Use the light theme while waiting and the dark theme after login.
+- For the waiting state, set `logged_in` and `session_ready` to false, and `qrcode_available` and `qrcode_refreshable` to true. Serve a PNG encoding the repository URL.
+- For the ready state, set `logged_in` and `session_ready` to true, clear `offline_reason` and use a fictional `nickname` and `uin`. Wait for the check mark before capturing.

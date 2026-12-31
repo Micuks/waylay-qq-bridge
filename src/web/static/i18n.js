@@ -8,9 +8,9 @@
 
   const messages = {
     zh: {
-      "doc.title.landing":  "waylay» bridge — NTQQ 无头桥接 · OneBot v11 + Milky",
+      "doc.title.landing":  "waylay» bridge — NTQQ 无头桥接 · OneBot v11 / v12 + Milky",
       "doc.title.qrcode":   "waylay» 登录 · /qrcode",
-      "meta.description":   "轻量、高速、纯 JS 的 NTQQ 无头桥接，内置 OneBot v11 + Milky 协议支持。",
+      "meta.description":   "轻量、高速、纯 JS 的 NTQQ 无头桥接，支持 OneBot v11、OneBot v12 和 Milky。",
 
       "nav.home":           "首页",
       "nav.docs":           "文档",
@@ -21,7 +21,7 @@
       "nav.docsTitle":      "查看文档站（外部 wiki）",
 
       "hero.live":          "实时 · 当前实例",
-      "hero.lede":          "轻量、高速、纯 JS 的 NTQQ 无头桥接，内置 OneBot v11 + Milky 协议支持。本控制台由 Bridge 进程直接提供。",
+      "hero.lede":          "轻量、高速、纯 JS 的 NTQQ 无头桥接，支持 OneBot v11、OneBot v12 和 Milky。本控制台由 Bridge 进程直接提供。",
       "hero.cta.login":     "登录二维码",
       "hero.cta.docs":      "阅读文档",
       "hero.cta.status":    "/api/status",
@@ -78,7 +78,9 @@
       "status.row.bport":   "Bridge 端口",
       "status.row.wsclients": "WS 客户端",
       "status.row.onebot":  "OneBot v11",
-      "status.row.onebotc": "OneBot 客户端",
+      "status.row.onebotc": "v11 客户端",
+      "status.row.onebot12": "OneBot v12",
+      "status.row.onebot12c": "v12 客户端",
       "status.row.milky":   "Milky",
       "status.row.milkyc":  "Milky 客户端",
 
@@ -89,7 +91,7 @@
 
       "arch.micro":         "工作原理",
       "arch.h":             "直连 wrapper.node · 无抽象层",
-      "arch.body":          "Waylay 在 QQ 的 Electron 进程中提供 OneBot v11 和 Milky 接口。独立模式由 Waylay 初始化内核，桌面模式由 QQ 客户端管理登录和会话。",
+      "arch.body":          "Waylay 在 QQ 的 Electron 进程中提供 OneBot v11、OneBot v12 和 Milky 接口。独立模式由 Waylay 初始化内核，桌面模式由 QQ 客户端管理登录和会话。",
 
       "lat.micro":          "查询延迟 · 10 轮平均值",
       "lat.h":              "极速读取 — 全部来自内存缓存",
@@ -104,6 +106,10 @@
       "code.text":          "TEXT",
 
       "qr.header":          "QQ 登录",
+      "qr.dashboard":       "查看控制台",
+      "qr.nickname":        "昵称",
+      "qr.uin":             "QQ 号",
+      "qr.done":            "现在可以关闭此页面，Waylay 会继续运行。",
       "qr.pill.waiting":    "等待扫码",
       "qr.scan":            "请使用 QQ 手机版扫码登录",
       "qr.imageAlt":        "QQ 登录二维码",
@@ -126,9 +132,9 @@
       "footer.home":        "首页",
     },
     en: {
-      "doc.title.landing":  "waylay» bridge — NTQQ headless OneBot v11 + Milky bridge",
+      "doc.title.landing":  "waylay» bridge — NTQQ headless OneBot v11 / v12 + Milky bridge",
       "doc.title.qrcode":   "waylay» login · /qrcode",
-      "meta.description":   "Lightweight, fast, pure-JS headless NTQQ bridge with built-in OneBot v11 + Milky protocol support.",
+      "meta.description":   "Lightweight, fast, pure-JS headless NTQQ bridge with OneBot v11, OneBot v12, and Milky support.",
 
       "nav.home":           "Home",
       "nav.docs":           "Docs",
@@ -139,7 +145,7 @@
       "nav.docsTitle":      "Open the documentation site (external wiki)",
 
       "hero.live":          "live · this instance",
-      "hero.lede":          "Lightweight, fast, pure-JS headless NTQQ bridge with built-in OneBot v11 + Milky protocol support. This dashboard is served by the bridge process itself.",
+      "hero.lede":          "Lightweight, fast, pure-JS headless NTQQ bridge with OneBot v11, OneBot v12, and Milky support. This dashboard is served by the bridge process itself.",
       "hero.cta.login":     "Login QR",
       "hero.cta.docs":      "Read the docs",
       "hero.cta.status":    "/api/status",
@@ -196,7 +202,9 @@
       "status.row.bport":   "bridge port",
       "status.row.wsclients": "ws clients",
       "status.row.onebot":  "onebot v11",
-      "status.row.onebotc": "onebot clients",
+      "status.row.onebotc": "v11 clients",
+      "status.row.onebot12": "onebot v12",
+      "status.row.onebot12c": "v12 clients",
       "status.row.milky":   "milky",
       "status.row.milkyc":  "milky clients",
 
@@ -207,7 +215,7 @@
 
       "arch.micro":         "How it works",
       "arch.h":             "Direct wrapper.node · no abstraction",
-      "arch.body":          "Waylay serves OneBot v11 and Milky from QQ’s Electron process. In standalone mode Waylay initializes the kernel. In desktop mode the QQ client manages login and the session.",
+      "arch.body":          "Waylay serves OneBot v11, OneBot v12, and Milky from QQ’s Electron process. In standalone mode Waylay initializes the kernel. In desktop mode the QQ client manages login and the session.",
 
       "lat.micro":          "Query latency · 10-round average",
       "lat.h":              "Fast, because reads come from memory",
@@ -222,6 +230,10 @@
       "code.text":          "text",
 
       "qr.header":          "QQ login",
+      "qr.dashboard":       "View dashboard",
+      "qr.nickname":        "Nickname",
+      "qr.uin":             "QQ ID",
+      "qr.done":            "You can close this page. Waylay will keep running.",
       "qr.pill.waiting":    "Waiting for scan",
       "qr.scan":            "Scan with QQ Mobile",
       "qr.imageAlt":        "QQ login QR code",
